@@ -62,7 +62,7 @@ export default function TopNav({
         {user && (
           <div
             className="hidden items-center gap-2 rounded-lg border border-slate-800 bg-[#172033] px-3 py-1.5 text-xs text-slate-300 md:flex"
-            title={`Temporary demo session (${user.email})`}
+            title={`Signed in as ${user.email}`}
           >
             <span
               className="h-2 w-2 rounded-full bg-[#06B6D4]"

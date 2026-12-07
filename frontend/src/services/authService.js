@@ -1,127 +1,87 @@
-import { ROLES, ROLE_META } from '../constants/navigation';
+import { ROLE_META } from '../constants/navigation';
+import { ApiError, apiClient } from './apiClient';
+
+function normalizeUser(apiUser) {
+  if (!apiUser || !ROLE_META[apiUser.role]) return null;
+  return {
+    id: apiUser.id,
+    name: apiUser.name,
+    email: apiUser.email,
+    role: apiUser.role,
+    roleLabel: ROLE_META[apiUser.role].label,
+    organizationName: apiUser.organization_name || null,
+    isActive: apiUser.is_active !== false,
+    createdAt: apiUser.created_at,
+  };
+}
 
 /**
- * TEMPORARY FRONTEND DEMO AUTHENTICATION SERVICE (Phase 2 Only).
- *
- * Security notice:
- * - This service exists strictly to demonstrate role-based UI flows before
- *   FastAPI + JWT authentication is implemented.
- * - Passwords are NEVER stored in plain text or persisted to browser storage.
- * - No fake backend user database exists here; sessions store only temporary
- *   display metadata in sessionStorage.
- * - Replace each async method with real FastAPI HTTP requests in Phase 3+.
+ * Backend-connected authentication service using FastAPI + HttpOnly JWT cookies.
  */
-
-const DEMO_SESSION_KEY = 'sentinelscope_temp_demo_session';
-
-function readStoredSession() {
-  try {
-    const raw = window.sessionStorage.getItem(DEMO_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.role || !ROLE_META[parsed.role]) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredSession(session) {
-  try {
-    window.sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore storage quota errors in restricted environments
-  }
-}
-
-function clearStoredSession() {
-  try {
-    window.sessionStorage.removeItem(DEMO_SESSION_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function deriveDisplayName(email, role) {
-  const prefix = email?.split('@')[0]?.trim();
-  if (prefix) {
-    return prefix
-      .replace(/[._-]+/g, ' ')
-      .replace(/\b\w/g, (char) => char.toUpperCase());
-  }
-  return `Demo ${ROLE_META[role]?.label || 'User'}`;
-}
-
 export const authService = {
   async getCurrentSession() {
-    return readStoredSession();
-  },
-
-  /**
-   * Temporary demo sign-in. Accepts validated credentials (password is checked
-   * only for client-side presence/length and immediately discarded; never stored).
-   */
-  async loginDemo({ email, role = ROLES.CLIENT, displayName }) {
-    if (!ROLE_META[role]) {
-      throw new Error('Selected role is not supported.');
+    try {
+      const apiUser = await apiClient.get('/auth/me');
+      return normalizeUser(apiUser);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 0)) {
+        return null;
+      }
+      throw error;
     }
-
-    const normalizedEmail = (email || `demo.${role}@sentinelscope.local`)
-      .trim()
-      .toLowerCase();
-
-    const session = {
-      sessionType: 'temporary-demo',
-      role,
-      roleLabel: ROLE_META[role].label,
-      email: normalizedEmail,
-      name: displayName?.trim() || deriveDisplayName(normalizedEmail, role),
-      authenticatedAt: new Date().toISOString(),
-    };
-
-    writeStoredSession(session);
-    return session;
   },
 
-  /**
-   * Temporary client registration preview. Validates input fields without
-   * creating a backend user record or storing passwords.
-   */
-  async registerDemoClient({ fullName, organizationName, email }) {
-    return {
-      status: 'demo-registered',
-      message: `Temporary demo registration verified for ${fullName.trim()} (${organizationName.trim()}). You can now sign in with the Client role.`,
+  async login({ email, password }) {
+    const data = await apiClient.post('/auth/login', {
       email: email.trim().toLowerCase(),
-      role: ROLES.CLIENT,
+      password,
+    });
+    return normalizeUser(data?.user);
+  },
+
+  async registerClient({ fullName, organizationName, email, password }) {
+    const data = await apiClient.post('/auth/register', {
+      name: fullName.trim(),
+      organization_name: organizationName?.trim() || null,
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    return {
+      user: normalizeUser(data?.user),
+      message: data?.message || 'Client account registered successfully.',
     };
   },
 
+  async refresh() {
+    const data = await apiClient.post('/auth/refresh');
+    return normalizeUser(data?.user);
+  },
+
   /**
-   * Temporary forgot-password flow preview.
+   * Forgot/reset password email delivery is not wired to an SMTP provider yet.
    */
   async requestPasswordReset({ email }) {
     return {
-      status: 'demo-reset-requested',
+      status: 'reset-preview',
       email: email.trim().toLowerCase(),
       message:
-        'If an account matches this email in a live environment, password reset instructions would be sent. Use the preview reset link below to test the Reset Password page.',
+        'Password reset email delivery will be enabled once outbound email is configured. Use the preview link below to inspect the Reset Password page.',
     };
   },
 
-  /**
-   * Temporary reset-password flow preview (password is never persisted).
-   */
   async resetDemoPassword() {
     return {
-      status: 'demo-password-reset',
+      status: 'reset-preview',
       message:
-        'Temporary demo password reset completed. No credentials were persisted; proceed to sign in.',
+        'Reset Password UI verified. Contact an administrator or wait for email-token reset support to change stored passwords.',
     };
   },
 
   async logout() {
-    clearStoredSession();
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // Clear local auth state even if backend is temporarily unreachable
+    }
   },
 };

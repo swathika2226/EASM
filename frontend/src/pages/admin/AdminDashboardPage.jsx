@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -8,51 +9,57 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { AuthAlert } from '../../components/auth';
 import {
   Button,
   Card,
+  LoadingState,
   StatCard,
   StatusBadge,
   Table,
 } from '../../components/ui';
-
-const ADMIN_STAT_PLACEHOLDERS = [
-  {
-    label: 'Platform Accounts',
-    value: '—',
-    helperText: 'User directory connects in backend integration phase',
-    icon: Users,
-    badge: { label: 'Awaiting API', variant: 'neutral' },
-  },
-  {
-    label: 'Client Businesses',
-    value: '—',
-    helperText: 'Registered small business workspaces will appear here',
-    icon: Building2,
-    badge: { label: 'Not connected', variant: 'neutral' },
-  },
-  {
-    label: 'Security Analysts',
-    value: '—',
-    helperText: 'Analyst assignments and workload coverage pending',
-    icon: UserCheck,
-    badge: { label: 'Awaiting API', variant: 'neutral' },
-  },
-  {
-    label: 'Scan Queues',
-    value: '—',
-    helperText: 'External discovery job telemetry is not active yet',
-    icon: Radar,
-    badge: { label: 'Standby', variant: 'info' },
-  },
-];
+import { apiClient } from '../../services/apiClient';
 
 const ADMIN_TABLE_COLUMNS = [
-  { key: 'event', header: 'System Event' },
-  { key: 'scope', header: 'Target Scope' },
-  { key: 'actor', header: 'Actor Role' },
-  { key: 'status', header: 'Status' },
-  { key: 'timestamp', header: 'Timestamp', align: 'right' },
+  { key: 'action', header: 'Action' },
+  {
+    key: 'resource_type',
+    header: 'Resource',
+    render: (value, row) => (
+      <span className="text-xs text-slate-300">
+        {value}
+        {row.resource_id ? ` (${row.resource_id})` : ''}
+      </span>
+    ),
+  },
+  {
+    key: 'actor_email',
+    header: 'Actor',
+    render: (email, row) => (
+      <span className="text-xs text-slate-300">
+        {email || row.user_id || 'System'}
+      </span>
+    ),
+  },
+  {
+    key: 'actor_role',
+    header: 'Role',
+    render: (role) => (
+      <StatusBadge variant="info" size="sm">
+        {role || 'system'}
+      </StatusBadge>
+    ),
+  },
+  {
+    key: 'timestamp',
+    header: 'Timestamp',
+    align: 'right',
+    render: (ts) => (
+      <span className="text-xs text-slate-400">
+        {ts ? new Date(ts).toLocaleString() : '—'}
+      </span>
+    ),
+  },
 ];
 
 const ADMIN_MODULES = [
@@ -83,14 +90,107 @@ const ADMIN_MODULES = [
 ];
 
 /**
- * Admin Dashboard shell (Phase 2). Displays role-scoped empty baselines
- * without fabricated users, businesses, or scan metrics.
+ * Backend-connected Admin Dashboard displaying real MongoDB counts and audit logs.
  */
 export default function AdminDashboardPage() {
   const navigate = useNavigate();
+  const [overview, setOverview] = useState(null);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiClient.get('/admin/overview'),
+      apiClient.get('/admin/audit-logs?page=1&page_size=10'),
+    ])
+      .then(([overviewData, logsData]) => {
+        if (!active) return;
+        setOverview(overviewData);
+        setAuditLogs(Array.isArray(logsData?.items) ? logsData.items : []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setErrorMessage(
+          err.message || 'Unable to load administration overview.'
+        );
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (isLoading) {
+    return (
+      <LoadingState
+        title="Loading Administration Overview…"
+        description="Fetching platform metrics and audit activity from MongoDB."
+      />
+    );
+  }
+
+  const statCards = [
+    {
+      label: 'Platform Accounts',
+      value: overview ? overview.total_users : '—',
+      helperText: overview
+        ? `${overview.total_clients} client(s), ${overview.total_admins} admin(s)`
+        : 'User directory summary',
+      icon: Users,
+      badge: {
+        label: overview ? 'Live' : 'Unavailable',
+        variant: overview ? 'accent' : 'neutral',
+      },
+    },
+    {
+      label: 'Client Businesses',
+      value: overview ? overview.total_businesses : '—',
+      helperText: overview
+        ? `${overview.verified_domains ?? 0}/${overview.total_domains} verified domain(s), ${overview.total_registered_assets} asset(s), ${overview.shadow_assets_count ?? 0} shadow`
+        : 'Registered client organizations',
+      icon: Building2,
+      badge: {
+        label: overview ? 'Live' : 'Unavailable',
+        variant: overview ? 'info' : 'neutral',
+      },
+    },
+    {
+      label: 'Findings & Remediation',
+      value: overview ? overview.total_findings ?? 0 : '—',
+      helperText: overview
+        ? `${overview.findings_by_severity?.Critical ?? 0} Critical, ${overview.findings_by_severity?.High ?? 0} High | ${overview.open_remediation_tasks ?? 0} open fix(es)`
+        : 'Active database findings',
+      icon: UserCheck,
+      badge: {
+        label: overview ? 'Live' : 'Unavailable',
+        variant:
+          (overview?.findings_by_severity?.Critical ?? 0) > 0
+            ? 'critical'
+            : 'low',
+      },
+    },
+    {
+      label: 'Scan Queues & Reports',
+      value: overview ? overview.total_scans : '—',
+      helperText: overview
+        ? `${overview.active_scans ?? 0} active, ${overview.failed_scans ?? 0} failed | ${overview.total_reports ?? 0} PDF report(s)`
+        : 'External scanning jobs recorded in database',
+      icon: Radar,
+      badge: {
+        label: (overview?.active_scans ?? 0) > 0 ? 'Active' : 'Ready',
+        variant: (overview?.active_scans ?? 0) > 0 ? 'accent' : 'info',
+      },
+    },
+  ];
 
   return (
     <div className="space-y-6">
+      {errorMessage && <AuthAlert type="error" message={errorMessage} />}
+
       <Card>
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2.5">
@@ -98,8 +198,8 @@ export default function AdminDashboardPage() {
               <StatusBadge variant="info" icon={Shield} dot>
                 Administration Portal
               </StatusBadge>
-              <StatusBadge variant="neutral">
-                Backend Not Connected
+              <StatusBadge variant={errorMessage ? 'medium' : 'low'}>
+                {errorMessage ? 'API Notice' : 'Backend Connected'}
               </StatusBadge>
             </div>
             <h2 className="text-xl font-semibold tracking-tight text-slate-100 sm:text-2xl">
@@ -133,7 +233,7 @@ export default function AdminDashboardPage() {
       </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {ADMIN_STAT_PLACEHOLDERS.map((item) => (
+        {statCards.map((item) => (
           <StatCard
             key={item.label}
             label={item.label}
@@ -153,22 +253,22 @@ export default function AdminDashboardPage() {
                 Recent System Activity
               </h3>
               <p className="text-xs text-slate-400">
-                Administrative events and scan operations will populate here.
+                Live audit trail recorded in MongoDB.
               </p>
             </div>
             <StatusBadge variant="neutral" size="sm">
-              0 Records
+              {auditLogs.length} Record{auditLogs.length === 1 ? '' : 's'}
             </StatusBadge>
           </div>
 
           <Table
             columns={ADMIN_TABLE_COLUMNS}
-            data={[]}
+            data={auditLogs}
             emptyState={{
               icon: Activity,
               title: 'No system activity recorded yet',
               description:
-                'Audit events, user provisioning, and scan telemetry will appear here once FastAPI and MongoDB integration are enabled.',
+                'Audit events such as logins, business updates, domain verifications, and asset changes will appear here.',
               action: {
                 label: 'Open System Activity',
                 variant: 'primary',
@@ -181,7 +281,7 @@ export default function AdminDashboardPage() {
 
         <Card
           title="Governance Modules"
-          subtitle="Admin sections ready for future backend wiring"
+          subtitle="Admin sections available in this portal"
         >
           <ul className="space-y-2.5">
             {ADMIN_MODULES.map((mod) => {

@@ -3,6 +3,7 @@ import {
   Bot,
   Building2,
   ClipboardCheck,
+  Database,
   FileSearch,
   FileText,
   FolderKanban,
@@ -125,6 +126,14 @@ export const ADMIN_NAV_SECTIONS = [
           'Audit authentication events, configuration updates, and platform logs.',
       },
       {
+        id: 'audit-logs',
+        label: 'Audit Logs',
+        path: '/admin/audit-logs',
+        icon: ClipboardCheck,
+        description:
+          'Search non-sensitive user, scan, verification, and security audit records.',
+      },
+      {
         id: 'admin-settings',
         label: 'Settings',
         path: '/admin/settings',
@@ -162,6 +171,14 @@ export const CLIENT_NAV_SECTIONS = [
         icon: Building2,
         description:
           'Define organization domains, industry context, and critical business assets.',
+      },
+      {
+        id: 'asset-inventory',
+        label: 'Asset Inventory',
+        path: '/client/asset-inventory',
+        icon: Database,
+        description:
+          'Register, import, and manage client-provided authorized external assets.',
       },
       {
         id: 'asset-discovery',
@@ -230,6 +247,14 @@ export const CLIENT_NAV_SECTIONS = [
         icon: Activity,
         description:
           'Continuous tracking of external changes and newly exposed endpoints.',
+      },
+      {
+        id: 'client-remediation-tracking',
+        label: 'Remediation Tracking',
+        path: '/client/remediation-tracking',
+        icon: ClipboardCheck,
+        description:
+          'Track fix progress, assign owners, and submit remediations for verification.',
       },
       {
         id: 'client-reports',

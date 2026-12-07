@@ -15,6 +15,10 @@ const BADGE_VARIANTS = {
     container: 'bg-green-500/10 text-green-400 border-green-500/25',
     dot: 'bg-green-400',
   },
+  informational: {
+    container: 'bg-slate-700/50 text-slate-300 border-slate-600/80',
+    dot: 'bg-slate-400',
+  },
   info: {
     container: 'bg-[#3B82F6]/10 text-[#60A5FA] border-[#3B82F6]/25',
     dot: 'bg-[#3B82F6]',

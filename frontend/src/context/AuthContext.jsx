@@ -6,33 +6,48 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { setOnSessionExpired } from '../services/apiClient';
 import { authService } from '../services/authService';
 
 const AuthContext = createContext(null);
 
 /**
- * Provides temporary demo authentication state across SentinelScope.
- * Designed to swap cleanly to FastAPI JWT verification in a later phase.
+ * Provides authenticated user state backed by FastAPI JWT + HttpOnly cookies.
  */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isInitializing, setIsInitializing] = useState(true);
 
   useEffect(() => {
-    let active = true;
-    authService.getCurrentSession().then((session) => {
-      if (active) {
-        setUser(session);
-        setIsInitializing(false);
-      }
+    setOnSessionExpired(() => {
+      setUser(null);
     });
+    return () => setOnSessionExpired(null);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    authService
+      .getCurrentSession()
+      .then((session) => {
+        if (active) {
+          setUser(session);
+          setIsInitializing(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUser(null);
+          setIsInitializing(false);
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  const loginDemo = useCallback(async (payload) => {
-    const session = await authService.loginDemo(payload);
+  const login = useCallback(async (credentials) => {
+    const session = await authService.login(credentials);
     setUser(session);
     return session;
   }, []);
@@ -48,10 +63,10 @@ export function AuthProvider({ children }) {
       role: user?.role || null,
       isAuthenticated: Boolean(user),
       isInitializing,
-      loginDemo,
+      login,
       logout,
     }),
-    [user, isInitializing, loginDemo, logout]
+    [user, isInitializing, login, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

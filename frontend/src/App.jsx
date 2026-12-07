@@ -17,8 +17,29 @@ import {
 import { AuthProvider, useAuth } from './context/AuthContext';
 import DashboardPage from './pages/DashboardPage';
 import ModulePlaceholderPage from './pages/ModulePlaceholderPage';
+import AdminAnalystsPage from './pages/admin/AdminAnalystsPage';
+import AdminAuditLogsPage from './pages/admin/AdminAuditLogsPage';
+import AdminBusinessesPage from './pages/admin/AdminBusinessesPage';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage';
+import AdminScansPage from './pages/admin/AdminScansPage';
+import AdminUsersPage from './pages/admin/AdminUsersPage';
+import AnalystAssetReviewPage from './pages/analyst/AnalystAssetReviewPage';
+import AnalystBusinessesPage from './pages/analyst/AnalystBusinessesPage';
 import AnalystDashboardPage from './pages/analyst/AnalystDashboardPage';
+import AnalystFindingValidationPage from './pages/analyst/AnalystFindingValidationPage';
+import AnalystRiskReviewPage from './pages/analyst/AnalystRiskReviewPage';
+import AiAssistantPage from './pages/client/AiAssistantPage';
+import AssetDiscoveryPage from './pages/client/AssetDiscoveryPage';
+import AssetInventoryPage from './pages/client/AssetInventoryPage';
+import BusinessImpactPage from './pages/client/BusinessImpactPage';
+import BusinessProfilePage from './pages/client/BusinessProfilePage';
+import ExposureMonitoringPage from './pages/client/ExposureMonitoringPage';
+import PriorityAdvisorPage from './pages/client/PriorityAdvisorPage';
+import SecurityAssessmentPage from './pages/client/SecurityAssessmentPage';
+import ShadowAssetsPage from './pages/client/ShadowAssetsPage';
+import RemediationTrackingPage from './pages/shared/RemediationTrackingPage';
+import ReportsPage from './pages/shared/ReportsPage';
+import SettingsPage from './pages/shared/SettingsPage';
 import {
   ForgotPasswordPage,
   LoginPage,
@@ -52,13 +73,48 @@ function RootRedirect() {
 
 export default function App() {
   const adminRoutes = flattenNavItems(ADMIN_NAV_SECTIONS).filter(
-    (item) => item.path !== ROLE_META[ROLES.ADMIN].dashboardPath
+    (item) =>
+      ![
+        ROLE_META[ROLES.ADMIN].dashboardPath,
+        '/admin/users',
+        '/admin/businesses',
+        '/admin/analysts',
+        '/admin/scans',
+        '/admin/activity',
+        '/admin/audit-logs',
+        '/admin/settings',
+      ].includes(item.path)
   );
   const clientRoutes = flattenNavItems(CLIENT_NAV_SECTIONS).filter(
-    (item) => item.path !== ROLE_META[ROLES.CLIENT].dashboardPath
+    (item) =>
+      ![
+        ROLE_META[ROLES.CLIENT].dashboardPath,
+        '/client/business-profile',
+        '/client/asset-inventory',
+        '/client/asset-discovery',
+        '/client/security-assessment',
+        '/client/shadow-assets',
+        '/client/business-impact',
+        '/client/priority-advisor',
+        '/client/ai-assistant',
+        '/client/exposure-monitoring',
+        '/client/remediation-tracking',
+        '/client/reports',
+        '/client/settings',
+      ].includes(item.path)
   );
   const analystRoutes = flattenNavItems(ANALYST_NAV_SECTIONS).filter(
-    (item) => item.path !== ROLE_META[ROLES.ANALYST].dashboardPath
+    (item) =>
+      ![
+        ROLE_META[ROLES.ANALYST].dashboardPath,
+        '/analyst/businesses',
+        '/analyst/asset-review',
+        '/analyst/finding-validation',
+        '/analyst/risk-review',
+        '/analyst/remediation',
+        '/analyst/reports',
+        '/analyst/settings',
+      ].includes(item.path)
   );
 
   return (
@@ -87,6 +143,13 @@ export default function App() {
                 path={ROLE_META[ROLES.ADMIN].dashboardPath}
                 element={<AdminDashboardPage />}
               />
+              <Route path="/admin/users" element={<AdminUsersPage />} />
+              <Route path="/admin/businesses" element={<AdminBusinessesPage />} />
+              <Route path="/admin/analysts" element={<AdminAnalystsPage />} />
+              <Route path="/admin/scans" element={<AdminScansPage />} />
+              <Route path="/admin/activity" element={<AdminAuditLogsPage />} />
+              <Route path="/admin/audit-logs" element={<AdminAuditLogsPage />} />
+              <Route path="/admin/settings" element={<SettingsPage />} />
               {adminRoutes.map((route) => (
                 <Route
                   key={route.id}
@@ -110,6 +173,48 @@ export default function App() {
                 path={ROLE_META[ROLES.CLIENT].dashboardPath}
                 element={<DashboardPage />}
               />
+              <Route
+                path="/client/business-profile"
+                element={<BusinessProfilePage />}
+              />
+              <Route
+                path="/client/asset-inventory"
+                element={<AssetInventoryPage />}
+              />
+              <Route
+                path="/client/asset-discovery"
+                element={<AssetDiscoveryPage />}
+              />
+              <Route
+                path="/client/security-assessment"
+                element={<SecurityAssessmentPage />}
+              />
+              <Route
+                path="/client/shadow-assets"
+                element={<ShadowAssetsPage />}
+              />
+              <Route
+                path="/client/business-impact"
+                element={<BusinessImpactPage />}
+              />
+              <Route
+                path="/client/priority-advisor"
+                element={<PriorityAdvisorPage />}
+              />
+              <Route
+                path="/client/ai-assistant"
+                element={<AiAssistantPage />}
+              />
+              <Route
+                path="/client/exposure-monitoring"
+                element={<ExposureMonitoringPage />}
+              />
+              <Route
+                path="/client/remediation-tracking"
+                element={<RemediationTrackingPage />}
+              />
+              <Route path="/client/reports" element={<ReportsPage />} />
+              <Route path="/client/settings" element={<SettingsPage />} />
               {clientRoutes.map((route) => (
                 <Route
                   key={route.id}
@@ -133,6 +238,28 @@ export default function App() {
                 path={ROLE_META[ROLES.ANALYST].dashboardPath}
                 element={<AnalystDashboardPage />}
               />
+              <Route
+                path="/analyst/businesses"
+                element={<AnalystBusinessesPage />}
+              />
+              <Route
+                path="/analyst/asset-review"
+                element={<AnalystAssetReviewPage />}
+              />
+              <Route
+                path="/analyst/finding-validation"
+                element={<AnalystFindingValidationPage />}
+              />
+              <Route
+                path="/analyst/risk-review"
+                element={<AnalystRiskReviewPage />}
+              />
+              <Route
+                path="/analyst/remediation"
+                element={<RemediationTrackingPage />}
+              />
+              <Route path="/analyst/reports" element={<ReportsPage />} />
+              <Route path="/analyst/settings" element={<SettingsPage />} />
               {analystRoutes.map((route) => (
                 <Route
                   key={route.id}

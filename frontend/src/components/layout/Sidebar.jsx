@@ -126,7 +126,7 @@ export default function Sidebar({
               </StatusBadge>
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
-              Temporary demo session
+              Authenticated JWT session
             </p>
           </div>
         </div>

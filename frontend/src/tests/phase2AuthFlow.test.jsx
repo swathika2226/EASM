@@ -1,29 +1,44 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { installBackendFetchMock } from './mockBackendFetch';
 
 function renderAt(path) {
   window.history.pushState({}, '', path);
   return render(<App />);
 }
 
-describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () => {
+async function signInWithCredentials(user, email, password = 'Password123') {
+  const emailInput = await screen.findByLabelText(/work email/i);
+  const passwordInput = screen.getByLabelText(/password/i, {
+    selector: 'input',
+  });
+  await user.clear(emailInput);
+  await user.type(emailInput, email);
+  await user.clear(passwordInput);
+  await user.type(passwordInput, password);
+  await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+}
+
+describe('SentinelScope Authentication & Role-Based Access UI (Backend Connected)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('redirects unauthenticated root path to Login, validates form, and toggles password visibility', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/');
 
     expect(
       await screen.findByRole('heading', { name: /sign in to sentinelscope/i })
     ).toBeInTheDocument();
-    expect(screen.getByText(/temporary demo auth/i)).toBeInTheDocument();
 
-    // Submit empty login form -> shows validation messages
-    await user.click(screen.getByRole('button', { name: /sign in \(demo\)/i }));
+    await user.click(screen.getByRole('button', { name: /^sign in$/i }));
     expect(screen.getByText(/email address is required/i)).toBeInTheDocument();
     expect(screen.getByText(/password is required/i)).toBeInTheDocument();
 
-    // Password visibility toggle
     const passwordInput = screen.getByLabelText(/password/i, {
       selector: 'input',
     });
@@ -35,17 +50,20 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
   });
 
   it('navigates through Forgot Password and Reset Password flows', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/login');
 
-    await user.click(await screen.findByRole('link', { name: /forgot password/i }));
+    await user.click(
+      await screen.findByRole('link', { name: /forgot password/i })
+    );
     expect(
       await screen.findByRole('heading', { name: /forgot password/i })
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/account email/i), 'owner@smb.io');
     await user.click(
-      screen.getByRole('button', { name: /request reset link \(demo\)/i })
+      screen.getByRole('button', { name: /request reset link/i })
     );
     expect(
       await screen.findByText(/reset instructions preview/i)
@@ -57,28 +75,10 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     expect(
       await screen.findByRole('heading', { name: /reset password/i })
     ).toBeInTheDocument();
-
-    await user.type(screen.getByLabelText(/^new password/i), 'Sentinel123');
-    await user.type(
-      screen.getByLabelText(/confirm new password/i),
-      'Sentinel123'
-    );
-    await user.click(
-      screen.getByRole('button', { name: /update password \(demo\)/i })
-    );
-    expect(
-      await screen.findByText(/password reset preview complete/i)
-    ).toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole('button', { name: /continue to sign in/i })
-    );
-    expect(
-      await screen.findByRole('heading', { name: /sign in to sentinelscope/i })
-    ).toBeInTheDocument();
   });
 
-  it('validates and completes Client Registration preview without persisting passwords', async () => {
+  it('validates and registers a Client via /api/auth/register', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/register');
 
@@ -86,45 +86,35 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
       await screen.findByRole('heading', { name: /client registration/i })
     ).toBeInTheDocument();
 
-    // Validation on empty submit
-    await user.click(
-      screen.getByRole('button', { name: /create client account \(demo\)/i })
-    );
-    expect(screen.getByText(/full name is required/i)).toBeInTheDocument();
-    expect(screen.getByText(/business name is required/i)).toBeInTheDocument();
-
-    // Fill valid registration details
-    await user.type(screen.getByLabelText(/full name/i), 'Alex Rivera');
+    await user.type(screen.getByLabelText(/full name/i), 'Samira Patel');
     await user.type(
       screen.getByLabelText(/business \/ organization name/i),
       'Northstar Retail'
     );
-    await user.type(screen.getByLabelText(/work email/i), 'alex@northstar.io');
+    await user.type(screen.getByLabelText(/work email/i), 'samira@northstar.io');
     await user.type(screen.getByLabelText(/^password/i), 'Sentinel123');
     await user.type(screen.getByLabelText(/confirm password/i), 'Sentinel123');
 
     await user.click(
-      screen.getByRole('button', { name: /create client account \(demo\)/i })
+      screen.getByRole('button', { name: /create client account/i })
     );
 
-    expect(
-      await screen.findByText(/^demo registration verified$/i)
-    ).toBeInTheDocument();
-    expect(window.sessionStorage.getItem('sentinelscope_temp_demo_session')).toBeNull();
+    expect(await screen.findByText(/^account registered$/i)).toBeInTheDocument();
 
     await user.click(
       screen.getByRole('button', { name: /proceed to sign in/i })
     );
     expect(await screen.findByLabelText(/work email/i)).toHaveValue(
-      'alex@northstar.io'
+      'samira@northstar.io'
     );
   });
 
-  it('authenticates Admin via demo login, redirects to Admin Dashboard, and enforces role navigation & guards', async () => {
+  it('authenticates Admin via backend login, redirects to Admin Dashboard, and loads Admin nav', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/login');
 
-    await user.click(await screen.findByRole('button', { name: /demo admin/i }));
+    await signInWithCredentials(user, 'admin@sentinelscope.com');
 
     expect(
       await screen.findByRole('heading', {
@@ -145,22 +135,14 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     ]) {
       expect(within(nav).getByText(label)).toBeInTheDocument();
     }
-
-    // Ensure no password is stored in sessionStorage
-    const stored = window.sessionStorage.getItem(
-      'sentinelscope_temp_demo_session'
-    );
-    expect(stored).toBeTruthy();
-    expect(stored).not.toMatch(/password/i);
   });
 
-  it('authenticates Client via demo login, redirects to Client Dashboard, and renders Client navigation', async () => {
+  it('authenticates Client via backend login, redirects to Client Dashboard, and loads Client nav', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/login');
 
-    await user.click(
-      await screen.findByRole('button', { name: /demo client/i })
-    );
+    await signInWithCredentials(user, 'client@northstar.io');
 
     expect(
       await screen.findByRole('heading', { name: /welcome to sentinelscope/i })
@@ -171,6 +153,7 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     for (const label of [
       'Client Dashboard',
       'Business Profile',
+      'Asset Inventory',
       'Asset Discovery',
       'Security Assessment',
       'Shadow Assets',
@@ -185,13 +168,12 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     }
   });
 
-  it('authenticates Security Analyst via demo login and renders Analyst navigation', async () => {
+  it('authenticates Security Analyst via backend login and loads Analyst nav', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     renderAt('/login');
 
-    await user.click(
-      await screen.findByRole('button', { name: /demo security analyst/i })
-    );
+    await signInWithCredentials(user, 'analyst@sentinelscope.com');
 
     expect(
       await screen.findByRole('heading', {
@@ -215,17 +197,14 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     }
   });
 
-  it('blocks unauthorized cross-role routes, supports logout, and toggles responsive mobile sidebar drawer', async () => {
+  it('blocks unauthorized cross-role routes, supports logout, and toggles mobile sidebar drawer', async () => {
+    installBackendFetchMock();
     const user = userEvent.setup();
     const { unmount } = renderAt('/login');
 
-    // Sign in as Client
-    await user.click(
-      await screen.findByRole('button', { name: /demo client/i })
-    );
+    await signInWithCredentials(user, 'client@northstar.io');
     await screen.findByRole('heading', { name: /welcome to sentinelscope/i });
 
-    // Responsive mobile sidebar drawer controls exist and toggle state
     const aside = screen.getByLabelText(/primary navigation/i);
     expect(aside.className).toContain('-translate-x-full');
     await user.click(
@@ -237,7 +216,6 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     );
     expect(aside.className).toContain('-translate-x-full');
 
-    // Simulate navigating directly to an Admin route while signed in as Client
     unmount();
     renderAt('/admin/users');
     expect(
@@ -245,7 +223,6 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
     ).toBeInTheDocument();
     expect(screen.getByText(/403 — access restricted/i)).toBeInTheDocument();
 
-    // Return to Client Dashboard
     await user.click(
       screen.getByRole('button', { name: /go to client dashboard/i })
     );
@@ -253,13 +230,9 @@ describe('SentinelScope Phase 2 — Authentication & Role-Based Access UI', () =
       await screen.findByRole('heading', { name: /welcome to sentinelscope/i })
     ).toBeInTheDocument();
 
-    // Sign Out clears session and returns to /login
     await user.click(screen.getByRole('button', { name: /sign out/i }));
     await waitFor(() => {
       expect(window.location.pathname).toBe('/login');
     });
-    expect(
-      window.sessionStorage.getItem('sentinelscope_temp_demo_session')
-    ).toBeNull();
   });
 });

@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import { Shield } from 'lucide-react';
-import StatusBadge from '../ui/StatusBadge';
 
 /**
  * Minimal, centered dark-navy layout for Login, Registration, Forgot Password,
@@ -26,10 +25,10 @@ export default function AuthLayout({
               <Shield className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="text-left">
-              <div className="text-base font-semibold tracking-tight text-slate-100 leading-tight">
+              <div className="text-base font-semibold leading-tight tracking-tight text-slate-100">
                 SentinelScope
               </div>
-              <div className="text-[11px] font-medium text-slate-400 leading-tight">
+              <div className="text-[11px] font-medium leading-tight text-slate-400">
                 External Attack Surface Intelligence
               </div>
             </div>
@@ -43,22 +42,6 @@ export default function AuthLayout({
               <p className="text-sm text-slate-400">{subtitle}</p>
             )}
           </div>
-        </div>
-
-        {/* Temporary Demo Auth Disclaimer */}
-        <div className="rounded-xl border border-slate-800 bg-[#111827] px-4 py-3 text-xs text-slate-400">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <StatusBadge variant="accent" size="sm" dot>
-              Temporary Demo Auth
-            </StatusBadge>
-            <span className="text-[11px] text-slate-500">
-              Phase 2 UI Preview
-            </span>
-          </div>
-          <p className="mt-1.5 leading-relaxed">
-            Frontend-only demonstration session for role-based navigation. Not
-            production security and not connected to FastAPI JWT or MongoDB.
-          </p>
         </div>
 
         {/* Main Card */}

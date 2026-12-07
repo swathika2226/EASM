@@ -63,12 +63,13 @@ export default function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      const result = await authService.registerDemoClient({
+      const result = await authService.registerClient({
         fullName: formData.fullName,
         organizationName: formData.organizationName,
         email: formData.email,
+        password: formData.password,
       });
-      setRegisteredEmail(result.email);
+      setRegisteredEmail(result.user?.email || formData.email.trim().toLowerCase());
       setSuccessMessage(result.message);
       setFormData((prev) => ({
         ...prev,
@@ -76,7 +77,7 @@ export default function RegisterPage() {
         confirmPassword: '',
       }));
     } catch (err) {
-      setFormError(err.message || 'Unable to complete demo registration.');
+      setFormError(err.message || 'Unable to complete client registration.');
     } finally {
       setIsSubmitting(false);
     }
@@ -85,7 +86,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout
       title="Client Registration"
-      subtitle="Register a small business workspace preview on SentinelScope."
+      subtitle="Register a small business workspace on SentinelScope."
       footer={
         <span>
           Already have an account?{' '}
@@ -105,7 +106,7 @@ export default function RegisterPage() {
           <div className="space-y-4">
             <AuthAlert
               type="success"
-              title="Demo Registration Verified"
+              title="Account Registered"
               message={successMessage}
             />
             <Button
@@ -118,7 +119,7 @@ export default function RegisterPage() {
                   state: {
                     prefillEmail: registeredEmail,
                     notice:
-                      'Client registration preview completed. Sign in with the Client role to continue.',
+                      'Client account created. Sign in with your email and password to continue.',
                   },
                 })
               }
@@ -201,7 +202,7 @@ export default function RegisterPage() {
               rightIcon={ArrowRight}
               className="w-full"
             >
-              Create Client Account (Demo)
+              Create Client Account
             </Button>
           </form>
         )}

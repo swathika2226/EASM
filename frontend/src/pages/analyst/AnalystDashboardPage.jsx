@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -7,51 +8,34 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { AuthAlert } from '../../components/auth';
 import {
   Button,
   Card,
+  LoadingState,
   StatCard,
   StatusBadge,
   Table,
 } from '../../components/ui';
-
-const ANALYST_STAT_PLACEHOLDERS = [
-  {
-    label: 'Assigned Businesses',
-    value: '—',
-    helperText: 'Organizations routed to your queue will appear here',
-    icon: FolderKanban,
-    badge: { label: 'Awaiting API', variant: 'neutral' },
-  },
-  {
-    label: 'Assets Pending Review',
-    value: '—',
-    helperText: 'Discovered domains and endpoints awaiting verification',
-    icon: FileSearch,
-    badge: { label: 'Not loaded', variant: 'neutral' },
-  },
-  {
-    label: 'Findings to Validate',
-    value: '—',
-    helperText: 'Unverified findings requiring analyst triage',
-    icon: ShieldCheck,
-    badge: { label: 'Not loaded', variant: 'neutral' },
-  },
-  {
-    label: 'Remediation Queue',
-    value: '—',
-    helperText: 'Client mitigation verification items pending check',
-    icon: ClipboardCheck,
-    badge: { label: 'Standby', variant: 'info' },
-  },
-];
+import { apiClient } from '../../services/apiClient';
+import { assessmentService } from '../../services/assessmentService';
+import { intelligenceService } from '../../services/intelligenceService';
 
 const ANALYST_TABLE_COLUMNS = [
-  { key: 'business', header: 'Business' },
-  { key: 'target', header: 'Asset / Finding' },
-  { key: 'stage', header: 'Review Stage' },
-  { key: 'severity', header: 'Severity' },
-  { key: 'assignedAt', header: 'Assigned', align: 'right' },
+  { key: 'business_name', header: 'Business' },
+  { key: 'primary_domain', header: 'Primary Domain' },
+  { key: 'industry', header: 'Industry' },
+  { key: 'country', header: 'Country' },
+  {
+    key: 'updated_at',
+    header: 'Updated',
+    align: 'right',
+    render: (ts) => (
+      <span className="text-xs text-slate-400">
+        {ts ? new Date(ts).toLocaleDateString() : '—'}
+      </span>
+    ),
+  },
 ];
 
 const ANALYST_WORKFLOW = [
@@ -82,14 +66,123 @@ const ANALYST_WORKFLOW = [
 ];
 
 /**
- * Security Analyst Dashboard shell (Phase 2). Displays empty structural
- * baselines without fabricated client businesses or security findings.
+ * Backend-connected Security Analyst Dashboard displaying real assigned businesses
+ * without fabricated client organizations or security findings.
  */
 export default function AnalystDashboardPage() {
   const navigate = useNavigate();
+  const [assignedBusinesses, setAssignedBusinesses] = useState([]);
+  const [shadowSummary, setShadowSummary] = useState(null);
+  const [findingsTotal, setFindingsTotal] = useState(0);
+  const [remediationTasks, setRemediationTasks] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiClient.get('/businesses'),
+      intelligenceService.listShadowAssets().catch(() => null),
+      assessmentService
+        .listFindings({ validationStatus: 'pending_validation', pageSize: 1 })
+        .catch(() => null),
+      intelligenceService.listRemediationTasks().catch(() => []),
+    ])
+      .then(([bizData, shadowData, findingsData, tasksData]) => {
+        if (!active) return;
+        setAssignedBusinesses(Array.isArray(bizData) ? bizData : []);
+        setShadowSummary(shadowData?.summary || null);
+        setFindingsTotal(findingsData?.total ?? 0);
+        setRemediationTasks(Array.isArray(tasksData) ? tasksData : []);
+      })
+      .catch((err) => {
+        if (active) {
+          setErrorMessage(
+            err.message || 'Unable to load assigned businesses.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (isLoading) {
+    return (
+      <LoadingState
+        title="Loading Analyst Workbench…"
+        description="Checking assigned client organizations."
+      />
+    );
+  }
+
+  const statCards = [
+    {
+      label: 'Assigned Businesses',
+      value: assignedBusinesses.length,
+      helperText:
+        assignedBusinesses.length > 0
+          ? 'Organizations assigned to your review scope'
+          : 'No businesses have been assigned by an Admin yet',
+      icon: FolderKanban,
+      badge: {
+        label: assignedBusinesses.length > 0 ? 'Assigned' : 'Empty',
+        variant: assignedBusinesses.length > 0 ? 'low' : 'neutral',
+      },
+    },
+    {
+      label: 'Shadow Assets Pending',
+      value: shadowSummary ? shadowSummary.pending_review_count : 0,
+      helperText: shadowSummary
+        ? `${shadowSummary.total_shadow_assets} unmanaged host(s) detected`
+        : 'Discovered hosts awaiting review across assigned businesses',
+      icon: FileSearch,
+      badge: {
+        label:
+          (shadowSummary?.pending_review_count ?? 0) > 0
+            ? 'Needs Review'
+            : 'Clear',
+        variant:
+          (shadowSummary?.pending_review_count ?? 0) > 0
+            ? 'medium'
+            : 'neutral',
+      },
+    },
+    {
+      label: 'Findings to Validate',
+      value: findingsTotal,
+      helperText: 'Pending findings awaiting analyst validation',
+      icon: ShieldCheck,
+      badge: {
+        label: findingsTotal > 0 ? 'Queue Open' : 'Clear',
+        variant: findingsTotal > 0 ? 'high' : 'low',
+      },
+    },
+    {
+      label: 'Remediation Queue',
+      value: remediationTasks.filter((t) => t.status !== 'verified_resolved')
+        .length,
+      helperText: `${remediationTasks.filter((t) => t.status === 'fixed_pending_verification').length} awaiting verification`,
+      icon: ClipboardCheck,
+      badge: {
+        label:
+          remediationTasks.filter(
+            (t) => t.status === 'fixed_pending_verification'
+          ).length > 0
+            ? 'Verify Fixes'
+            : 'Active',
+        variant: 'info',
+      },
+    },
+  ];
 
   return (
     <div className="space-y-6">
+      {errorMessage && <AuthAlert type="error" message={errorMessage} />}
+
       <Card>
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2.5">
@@ -98,7 +191,8 @@ export default function AnalystDashboardPage() {
                 Analyst Workbench
               </StatusBadge>
               <StatusBadge variant="neutral">
-                No Assignments Loaded
+                {assignedBusinesses.length} Assigned Business
+                {assignedBusinesses.length === 1 ? '' : 'es'}
               </StatusBadge>
             </div>
             <h2 className="text-xl font-semibold tracking-tight text-slate-100 sm:text-2xl">
@@ -132,7 +226,7 @@ export default function AnalystDashboardPage() {
       </Card>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {ANALYST_STAT_PLACEHOLDERS.map((item) => (
+        {statCards.map((item) => (
           <StatCard
             key={item.label}
             label={item.label}
@@ -149,25 +243,26 @@ export default function AnalystDashboardPage() {
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                Validation Queue
+                Assigned Client Workspaces
               </h3>
               <p className="text-xs text-slate-400">
-                Assigned asset and finding validation tasks will appear here.
+                Businesses explicitly assigned to your analyst account.
               </p>
             </div>
             <StatusBadge variant="neutral" size="sm">
-              0 Records
+              {assignedBusinesses.length} Record
+              {assignedBusinesses.length === 1 ? '' : 's'}
             </StatusBadge>
           </div>
 
           <Table
             columns={ANALYST_TABLE_COLUMNS}
-            data={[]}
+            data={assignedBusinesses}
             emptyState={{
               icon: ShieldCheck,
-              title: 'No items in validation queue',
+              title: 'No businesses assigned yet',
               description:
-                'No client businesses or security findings have been assigned yet. Review items will populate once backend services are connected.',
+                'An Admin must assign client businesses to your account before they appear in your review queue.',
               action: {
                 label: 'View Assigned Businesses',
                 variant: 'primary',

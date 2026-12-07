@@ -1,250 +1,339 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Activity,
   ArrowRight,
   Building2,
-  FileText,
+  Database,
   Globe,
-  Layers,
+  Plus,
+  Radar,
   ShieldAlert,
   ShieldCheck,
+  Upload,
 } from 'lucide-react';
+import { AuthAlert } from '../components/auth';
 import {
   Button,
   Card,
+  LoadingState,
   StatCard,
   StatusBadge,
   Table,
 } from '../components/ui';
+import { useClientWorkspace } from '../context/ClientWorkspaceContext';
+import { assessmentService } from '../services/assessmentService';
+import { DOMAIN_VERIFICATION_STATUS } from '../services/clientWorkspaceService';
 
-const SUMMARY_PLACEHOLDERS = [
+const SEVERITY_BADGE = {
+  Critical: 'critical',
+  High: 'high',
+  Medium: 'medium',
+  Low: 'low',
+  Informational: 'informational',
+};
+
+const SCAN_STATUS_BADGE = {
+  queued: 'neutral',
+  running: 'info',
+  completed: 'low',
+  failed: 'critical',
+  cancelled: 'medium',
+};
+
+const SCAN_COLUMNS = [
+  { key: 'scan_type', header: 'Scan Type' },
+  { key: 'target', header: 'Target' },
   {
-    label: 'Discovered Assets',
-    value: '—',
-    helperText: 'Connect a business domain to begin external mapping',
-    icon: Globe,
-    badge: { label: 'Awaiting setup', variant: 'neutral' },
+    key: 'status',
+    header: 'Status',
+    render: (status, row) => (
+      <StatusBadge
+        variant={SCAN_STATUS_BADGE[status] || 'neutral'}
+        size="sm"
+        dot
+      >
+        {status} ({row.progress}%)
+      </StatusBadge>
+    ),
   },
   {
-    label: 'Exposed Services',
-    value: '—',
-    helperText: 'No security assessments have been executed yet',
-    icon: ShieldAlert,
-    badge: { label: 'Not scanned', variant: 'neutral' },
-  },
-  {
-    label: 'Shadow Assets',
-    value: '—',
-    helperText: 'Unmanaged asset detection runs after initial discovery',
-    icon: Layers,
-    badge: { label: 'Not scanned', variant: 'neutral' },
-  },
-  {
-    label: 'Risk Posture',
-    value: '—',
-    helperText: 'Calculated once asset and assessment baselines exist',
-    icon: ShieldCheck,
-    badge: { label: 'Unassessed', variant: 'info' },
+    key: 'start_time',
+    header: 'Started',
+    align: 'right',
+    render: (ts) => (
+      <span className="text-xs text-slate-400">
+        {ts ? new Date(ts).toLocaleString() : '—'}
+      </span>
+    ),
   },
 ];
 
-const OVERVIEW_COLUMNS = [
-  { key: 'asset', header: 'Asset' },
-  { key: 'type', header: 'Asset Type' },
-  { key: 'status', header: 'Status' },
-  { key: 'severity', header: 'Severity' },
-  { key: 'updatedAt', header: 'Last Observed', align: 'right' },
-];
-
-const WORKFLOW_STEPS = [
-  {
-    title: '1. Configure Business Profile',
-    description:
-      'Register primary domains, organization details, and critical assets.',
-    path: '/client/business-profile',
-    icon: Building2,
-  },
-  {
-    title: '2. Map External Assets',
-    description:
-      'Discover internet-facing subdomains, hosts, and public services.',
-    path: '/client/asset-discovery',
-    icon: Globe,
-  },
-  {
-    title: '3. Assess Security & Shadow Assets',
-    description:
-      'Review exposed services, unmanaged assets, and business impact.',
-    path: '/client/security-assessment',
-    icon: ShieldAlert,
-  },
-  {
-    title: '4. Generate Risk Reports',
-    description:
-      'Export executive and technical summaries for stakeholders.',
-    path: '/client/reports',
-    icon: FileText,
-  },
-];
-
-const SEVERITY_LEGEND = [
-  { variant: 'critical', label: 'Critical', detail: 'Immediate exposure risk' },
-  { variant: 'high', label: 'High', detail: 'Significant attack vector' },
-  { variant: 'medium', label: 'Medium', detail: 'Moderate hardening gap' },
-  { variant: 'low', label: 'Low', detail: 'Informational or low impact' },
-];
+const SEVERITY_ORDER = ['Critical', 'High', 'Medium', 'Low', 'Informational'];
 
 /**
- * Client Welcome / Empty Dashboard for SentinelScope.
- * Preserves Phase 1 design system without fabricated scan data or statistics.
+ * Client Exposure Dashboard (Phase 5).
+ * Shows real registered assets, discovered assets, completed assessments,
+ * findings by severity, and recent scan activity with proper empty states.
  */
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const {
+    businessId,
+    businessProfile,
+    domains,
+    assets,
+    profileCompletion,
+    isLoading,
+    workspaceError,
+  } = useClientWorkspace();
+
+  const [discoveredCount, setDiscoveredCount] = useState(0);
+  const [scans, setScans] = useState([]);
+  const [severityCounts, setSeverityCounts] = useState({});
+  const [totalFindings, setTotalFindings] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (!businessId) {
+      setDiscoveredCount(0);
+      setScans([]);
+      setSeverityCounts({});
+      setTotalFindings(0);
+      return undefined;
+    }
+
+    Promise.all([
+      assessmentService.listDiscoveredAssets(businessId).catch(() => []),
+      assessmentService.listBusinessScans(businessId).catch(() => []),
+      assessmentService
+        .listFindings({ businessId, page: 1, pageSize: 5 })
+        .catch(() => ({ total: 0, severity_counts: {} })),
+    ]).then(([discList, scanList, findingsRes]) => {
+      if (!active) return;
+      setDiscoveredCount(Array.isArray(discList) ? discList.length : 0);
+      setScans(Array.isArray(scanList) ? scanList : []);
+      setTotalFindings(findingsRes?.total ?? 0);
+      setSeverityCounts(findingsRes?.severity_counts || {});
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [businessId]);
+
+  if (isLoading) {
+    return (
+      <LoadingState
+        title="Loading Client Workspace…"
+        description="Checking business profile, domains, assets, and assessment activity."
+      />
+    );
+  }
+
+  const verifiedCount = domains.filter(
+    (d) => d.verificationStatus === DOMAIN_VERIFICATION_STATUS.VERIFIED
+  ).length;
+  const completedAssessments = scans.filter(
+    (s) => s.status === 'completed'
+  ).length;
 
   return (
     <div className="space-y-6">
-      {/* Welcome Banner */}
+      {workspaceError && (
+        <AuthAlert
+          type="info"
+          title="Backend Sync Notice"
+          message={workspaceError}
+        />
+      )}
+
+      {/* Welcome & Quick Actions */}
       <Card>
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <StatusBadge variant="accent" dot>
-                External Attack Surface Intelligence
+                Client Workspace
               </StatusBadge>
-              <StatusBadge variant="neutral">
-                Workspace Not Configured
+              <StatusBadge
+                variant={profileCompletion.isComplete ? 'low' : 'medium'}
+              >
+                {businessProfile
+                  ? `${businessProfile.businessName} (${verifiedCount}/${domains.length} Verified Domains)`
+                  : 'Business Profile Not Set'}
               </StatusBadge>
             </div>
             <h2 className="text-xl font-semibold tracking-tight text-slate-100 sm:text-2xl">
-              Welcome to SentinelScope
+              {businessProfile
+                ? `${businessProfile.businessName} — Attack Surface Scope`
+                : 'Welcome to SentinelScope'}
             </h2>
             <p className="text-sm leading-relaxed text-slate-400">
-              Map your small business&apos;s internet-facing footprint, surface
-              unmanaged shadow assets, evaluate exposure severity, and translate
-              findings into clear business priorities.
+              Maintain your business profile, verify domain ownership, approve
+              discovered assets, and run controlled service and vulnerability
+              assessments.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
             <Button
               variant="primary"
               leftIcon={Building2}
-              rightIcon={ArrowRight}
               onClick={() => navigate('/client/business-profile')}
             >
-              Setup Business Profile
+              {businessProfile ? 'Business Profile' : 'Setup Business Profile'}
             </Button>
             <Button
-              variant="outline"
+              variant="secondary"
               leftIcon={Globe}
               onClick={() => navigate('/client/asset-discovery')}
             >
               Asset Discovery
             </Button>
+            <Button
+              variant="outline"
+              leftIcon={ShieldAlert}
+              onClick={() => navigate('/client/security-assessment')}
+            >
+              Assessments
+            </Button>
+            <Button
+              variant="outline"
+              leftIcon={Plus}
+              onClick={() => navigate('/client/asset-inventory?action=add')}
+            >
+              Add Asset
+            </Button>
+            <Button
+              variant="outline"
+              leftIcon={Upload}
+              onClick={() => navigate('/client/asset-inventory?action=import')}
+            >
+              Import CSV
+            </Button>
           </div>
         </div>
       </Card>
 
-      {/* Baseline Metric Placeholders */}
+      {/* Exposure Summary Metrics */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {SUMMARY_PLACEHOLDERS.map((item) => (
-          <StatCard
-            key={item.label}
-            label={item.label}
-            value={item.value}
-            helperText={item.helperText}
-            icon={item.icon}
-            badge={item.badge}
-          />
-        ))}
+        <StatCard
+          label="Registered Assets"
+          value={assets.length}
+          helperText="Client-provided authorized assets in inventory"
+          icon={Database}
+          badge={{
+            label: assets.length > 0 ? 'Client-Provided' : 'Empty',
+            variant: assets.length > 0 ? 'accent' : 'neutral',
+          }}
+        />
+
+        <StatCard
+          label="Discovered Assets"
+          value={discoveredCount}
+          helperText="Passively discovered subdomains from Amass"
+          icon={Globe}
+          badge={{
+            label: discoveredCount > 0 ? 'Discovered' : 'None Yet',
+            variant: discoveredCount > 0 ? 'info' : 'neutral',
+          }}
+        />
+
+        <StatCard
+          label="Completed Assessments"
+          value={completedAssessments}
+          helperText={`${scans.length} total scan job(s) recorded`}
+          icon={Radar}
+          badge={{
+            label: completedAssessments > 0 ? 'Completed' : 'Standby',
+            variant: completedAssessments > 0 ? 'low' : 'neutral',
+          }}
+        />
+
+        <StatCard
+          label="Security Findings"
+          value={totalFindings}
+          helperText={`Profile ${profileCompletion.percentage}% complete · ${verifiedCount} verified domain(s)`}
+          icon={ShieldCheck}
+          badge={{
+            label: totalFindings > 0 ? 'Evidence Logged' : '0 Findings',
+            variant: totalFindings > 0 ? 'medium' : 'neutral',
+          }}
+        />
       </div>
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <div className="space-y-3 xl:col-span-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-100">
-                External Surface Inventory
+                Recent Scan Activity
               </h3>
               <p className="text-xs text-slate-400">
-                Discovered assets and assessment statuses will populate here.
+                Real discovery, Nmap, and Nuclei scan jobs for your workspace.
               </p>
             </div>
-            <StatusBadge variant="neutral" size="sm">
-              0 Records
-            </StatusBadge>
+            <Button
+              variant="outline"
+              size="sm"
+              rightIcon={ArrowRight}
+              onClick={() => navigate('/client/security-assessment')}
+            >
+              View Assessments
+            </Button>
           </div>
 
           <Table
-            columns={OVERVIEW_COLUMNS}
-            data={[]}
+            columns={SCAN_COLUMNS}
+            data={scans.slice(0, 5)}
             emptyState={{
-              icon: Globe,
-              title: 'No external assets mapped yet',
+              icon: Activity,
+              title: 'No scan activity yet',
               description:
-                'This workspace does not have any discovery scans or asset records yet. Configure a Business Profile to prepare your external scope.',
+                'Verify a domain via DNS TXT and launch passive discovery or an authorized asset assessment.',
               action: {
-                label: 'Go to Business Profile',
+                label: 'Open Asset Discovery',
                 variant: 'primary',
-                icon: Building2,
-                onClick: () => navigate('/client/business-profile'),
+                icon: Globe,
+                onClick: () => navigate('/client/asset-discovery'),
               },
             }}
           />
         </div>
 
-        <div className="space-y-6">
-          <Card
-            title="Platform Workflow"
-            subtitle="Planned modules ready for future implementation"
-          >
+        <Card
+          title="Findings by Severity"
+          subtitle="Evidence-based detections from authorized scans"
+        >
+          {totalFindings === 0 ? (
+            <div className="py-4 text-center text-xs text-slate-400">
+              No findings recorded yet. Run an authorized assessment to inspect
+              exposure findings.
+            </div>
+          ) : (
             <ul className="space-y-2.5">
-              {WORKFLOW_STEPS.map((step) => {
-                const Icon = step.icon;
-                return (
-                  <li key={step.path}>
-                    <button
-                      type="button"
-                      onClick={() => navigate(step.path)}
-                      className="flex w-full cursor-pointer items-start gap-3 rounded-lg border border-slate-800 bg-[#111827]/70 p-3 text-left transition-colors hover:border-slate-700 hover:bg-slate-800/40"
-                    >
-                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700/80 bg-[#172033] text-[#06B6D4]">
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-200">
-                          {step.title}
-                        </div>
-                        <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-                          {step.description}
-                        </p>
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
-
-          <Card
-            title="Severity Classification"
-            subtitle="Standardized risk scale used across assessments"
-          >
-            <ul className="space-y-2.5">
-              {SEVERITY_LEGEND.map((item) => (
+              {SEVERITY_ORDER.map((level) => (
                 <li
-                  key={item.variant}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-800/80 bg-[#111827]/50 px-3 py-2"
+                  key={level}
+                  className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-[#111827]/60 px-3.5 py-2.5"
                 >
-                  <StatusBadge variant={item.variant} dot size="sm">
-                    {item.label}
+                  <StatusBadge
+                    variant={SEVERITY_BADGE[level]}
+                    size="sm"
+                    dot
+                  >
+                    {level}
                   </StatusBadge>
-                  <span className="text-xs text-slate-400">{item.detail}</span>
+                  <span className="text-sm font-semibold text-slate-100 tabular-nums">
+                    {severityCounts[level] ?? 0}
+                  </span>
                 </li>
               ))}
             </ul>
-          </Card>
-        </div>
+          )}
+        </Card>
       </div>
     </div>
   );
