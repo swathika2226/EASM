@@ -281,19 +281,48 @@ def _call_llm_provider(
         messages.append({"role": "user", "content": user_message})
 
         with httpx.Client(timeout=30.0) as client:
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            payload_body = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": 1400,
+            }
             resp = client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model,
-                    "messages": messages,
-                    "temperature": 0.2,
-                    "max_tokens": 900,
-                },
+                headers=headers,
+                json=payload_body,
             )
+            if resp.status_code == 404:
+                models_resp = client.get(
+                    "https://api.groq.com/openai/v1/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                if models_resp.status_code == 200:
+                    available = {
+                        m.get("id")
+                        for m in models_resp.json().get("data", [])
+                        if isinstance(m, dict) and m.get("id")
+                    }
+                    preferred = (
+                        "openai/gpt-oss-120b",
+                        "llama-3.3-70b-versatile",
+                        "qwen/qwen3.8-27b",
+                        "openai/gpt-oss-20b",
+                    )
+                    fallback_model = next(
+                        (cand for cand in preferred if cand in available), None
+                    )
+                    if fallback_model and fallback_model != model:
+                        payload_body["model"] = fallback_model
+                        resp = client.post(
+                            "https://api.groq.com/openai/v1/chat/completions",
+                            headers=headers,
+                            json=payload_body,
+                        )
         if resp.status_code >= 400:
             raise AiProviderUnavailableError(
                 f"Groq AI provider returned HTTP {resp.status_code}. Please verify GROQ_API_KEY and model configuration."

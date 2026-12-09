@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 import subprocess
 from typing import Callable
@@ -32,6 +33,21 @@ def parse_amass_output(raw_stdout: str, parent_domain: str) -> list[str]:
     return sorted(discovered)
 
 
+def get_amass_fallback_paths() -> list[str]:
+    """Return common Windows install paths for OWASP Amass (Chocolatey, C:\\Tools, WinGet)."""
+    fallbacks = [
+        r"C:\ProgramData\chocolatey\bin\amass.exe",
+        r"C:\Tools\amass\amass.exe",
+    ]
+    winget_pkgs = (
+        Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+    )
+    if winget_pkgs.is_dir():
+        for exe_path in winget_pkgs.glob("OWASP.Amass*/**/amass.exe"):
+            fallbacks.append(str(exe_path))
+    return fallbacks
+
+
 def run_amass_passive_discovery(
     domain_name: str,
     *,
@@ -41,10 +57,7 @@ def run_amass_passive_discovery(
     settings = get_settings()
     amass_exe = resolve_executable(
         settings.amass_bin,
-        fallback_paths=[
-            r"C:\ProgramData\chocolatey\bin\amass.exe",
-            r"C:\Tools\amass\amass.exe",
-        ],
+        fallback_paths=get_amass_fallback_paths(),
     )
     clean_domain = normalize_domain_value(domain_name)
 

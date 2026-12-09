@@ -11,6 +11,7 @@ from app.schemas.scan import (
     ScanResponse,
 )
 from app.services import scan_service
+from app.services.scanners.amass_runner import get_amass_fallback_paths
 from app.services.scanners.base import ScannerUnavailableError, resolve_executable
 from app.utils.config import get_settings
 
@@ -34,7 +35,7 @@ def get_scanner_tools_status(
     return {
         "amass": _check_tool_available(
             settings.amass_bin,
-            [r"C:\ProgramData\chocolatey\bin\amass.exe", r"C:\Tools\amass\amass.exe"],
+            get_amass_fallback_paths(),
         ),
         "nmap": _check_tool_available(
             settings.nmap_bin,
