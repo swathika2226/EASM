@@ -11,6 +11,7 @@ from app.schemas.shadow_asset import (
     ShadowAssetRejectRequest,
     ShadowAssetResponse,
     ShadowAssetReviewRequest,
+    ShadowDeepCheckRequest,
     ShadowRiskLevel,
     ShadowReviewStatus,
 )
@@ -24,6 +25,7 @@ def list_shadow_assets_endpoint(
     business_id: str | None = Query(default=None),
     status: ShadowReviewStatus | None = Query(default=None),
     risk_level: ShadowRiskLevel | None = Query(default=None),
+    classification: str | None = Query(default=None),
     search: str | None = Query(default=None),
     include_inventory: bool = Query(default=False),
     db: Database = Depends(get_database),
@@ -36,6 +38,7 @@ def list_shadow_assets_endpoint(
         business_id=business_id,
         status_filter=status,
         risk_level=risk_level,
+        classification_filter=classification,
         search=search,
         include_inventory_assets=include_inventory,
     )
@@ -46,6 +49,7 @@ def list_business_shadow_assets_endpoint(
     business_id: str,
     status: ShadowReviewStatus | None = Query(default=None),
     risk_level: ShadowRiskLevel | None = Query(default=None),
+    classification: str | None = Query(default=None),
     search: str | None = Query(default=None),
     include_inventory: bool = Query(default=False),
     db: Database = Depends(get_database),
@@ -58,8 +62,22 @@ def list_business_shadow_assets_endpoint(
         business_id=business_id,
         status_filter=status,
         risk_level=risk_level,
+        classification_filter=classification,
         search=search,
         include_inventory_assets=include_inventory,
+    )
+
+
+@router.post("/business/{business_id}/analyze", response_model=ShadowAssetListResponse)
+def analyze_shadow_assets_endpoint(
+    business_id: str,
+    payload: ShadowDeepCheckRequest,
+    db: Database = Depends(get_database),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Run passive CT lookup + authorized DNS/SSL/HTTP shadow enrichment on verified scope."""
+    return shadow_asset_service.run_deep_shadow_analysis(
+        db, business_id, payload, current_user
     )
 
 

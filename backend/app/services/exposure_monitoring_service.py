@@ -441,3 +441,229 @@ def update_monitoring_schedule(
         },
     )
     return updated
+
+
+def _build_current_surface_state(
+    db: Database, business_id: str, current_user: dict[str, Any]
+) -> dict[str, Any]:
+    from app.services import posture_service
+
+    posture = posture_service.calculate_security_posture(
+        db, business_id, current_user, record_snapshot=False
+    )
+    disc_docs = [
+        serialize_document(d)
+        for d in db[COLLECTIONS["discovered_assets"]].find({"business_id": business_id})
+        if d is not None
+    ]
+    inv_docs = [
+        serialize_document(a)
+        for a in db[COLLECTIONS["asset_inventory"]].find({"business_id": business_id})
+        if a is not None
+    ]
+
+    hostnames: set[str] = set()
+    ports_map: dict[str, dict[str, Any]] = {}
+    dns_map: dict[str, list[str]] = {}
+    ssl_map: dict[str, str] = {}
+
+    for d in disc_docs:
+        h = (d.get("discovered_hostname") or "").lower()
+        if not h:
+            continue
+        if d.get("review_status") not in ("false_positive", "decommissioned", "rejected"):
+            hostnames.add(h)
+        ips = sorted(d.get("ip_addresses") or (d.get("dns_records") or {}).get("a") or [])
+        if ips:
+            dns_map[h] = ips
+        ssl_st = (d.get("ssl_info") or {}).get("status")
+        if ssl_st:
+            ssl_map[h] = ssl_st
+        for svc in d.get("exposed_services") or []:
+            if isinstance(svc, dict) and svc.get("port"):
+                key = f"{h}:{svc['port']}/{svc.get('protocol', 'tcp')}"
+                ports_map[key] = {
+                    "hostname": h,
+                    "port": svc["port"],
+                    "protocol": svc.get("protocol", "tcp"),
+                    "service": svc.get("service_name") or svc.get("service", ""),
+                }
+
+    for inv in inv_docs:
+        h = (inv.get("asset_name") or "").lower()
+        if h:
+            hostnames.add(h)
+        for svc in inv.get("exposed_services") or []:
+            if isinstance(svc, dict) and svc.get("port"):
+                key = f"{h}:{svc['port']}/{svc.get('protocol', 'tcp')}"
+                ports_map[key] = {
+                    "hostname": h,
+                    "port": svc["port"],
+                    "protocol": svc.get("protocol", "tcp"),
+                    "service": svc.get("service_name") or svc.get("service", ""),
+                }
+
+    findings = [
+        serialize_document(f)
+        for f in db[COLLECTIONS["security_findings"]].find(
+            {"business_id": business_id, "validation_status": {"$ne": "false_positive"}}
+        )
+        if f is not None
+    ]
+    open_findings = {
+        f["id"]: {
+            "id": f["id"],
+            "title": f.get("finding_title", ""),
+            "severity": f.get("severity", "Informational"),
+            "service": f.get("affected_service", ""),
+        }
+        for f in findings
+        if f.get("validation_status") != "remediated"
+    }
+    resolved_findings = {
+        f["id"]: {
+            "id": f["id"],
+            "title": f.get("finding_title", ""),
+            "severity": f.get("severity", "Informational"),
+        }
+        for f in findings
+        if f.get("validation_status") == "remediated"
+    }
+
+    return {
+        "hostnames": sorted(hostnames),
+        "ports_map": ports_map,
+        "dns_map": dns_map,
+        "ssl_map": ssl_map,
+        "open_findings": open_findings,
+        "resolved_findings": resolved_findings,
+        "posture_score": posture["current_score"],
+    }
+
+
+def capture_attack_surface_snapshot(
+    db: Database,
+    business_id: str,
+    current_user: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist an attack surface snapshot to enable historical diff detection."""
+    business = get_accessible_business(db, business_id, current_user)
+    biz_id = business["id"]
+    state = _build_current_surface_state(db, biz_id, current_user)
+    now = utc_now()
+    doc = {
+        "business_id": biz_id,
+        **state,
+        "detected_at": now,
+    }
+    res = db[COLLECTIONS["attack_surface_changes"]].insert_one(doc)
+    saved = serialize_document(
+        db[COLLECTIONS["attack_surface_changes"]].find_one({"_id": res.inserted_id})
+    )
+    assert saved is not None
+    return saved
+
+
+def get_attack_surface_diff(
+    db: Database,
+    business_id: str,
+    current_user: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare current/latest assessment snapshot with the prior snapshot."""
+    business = get_accessible_business(db, business_id, current_user)
+    biz_id = business["id"]
+    snaps = [
+        serialize_document(s)
+        for s in db[COLLECTIONS["attack_surface_changes"]]
+        .find({"business_id": biz_id})
+        .sort([("detected_at", -1), ("_id", -1)])
+        .limit(10)
+        if s is not None
+    ]
+    current_state = _build_current_surface_state(db, biz_id, current_user)
+
+    if not snaps:
+        latest = capture_attack_surface_snapshot(db, biz_id, current_user)
+        snaps = [latest]
+
+    latest_snap = current_state
+    latest_ts = _to_aware(snaps[0].get("detected_at")) if snaps else utc_now()
+    prev_snap = snaps[1] if len(snaps) >= 2 else None
+
+    if prev_snap is None:
+        return {
+            "business_id": biz_id,
+            "business_name": business.get("business_name", ""),
+            "has_previous_snapshot": False,
+            "latest_snapshot_at": latest_ts,
+            "previous_snapshot_at": None,
+            "newly_discovered_assets": [],
+            "removed_assets": [],
+            "newly_exposed_ports": [],
+            "new_security_findings": [],
+            "resolved_security_findings": [],
+            "dns_changes": [],
+            "ssl_changes": [],
+            "risk_score_change": 0,
+            "current_posture_score": current_state["posture_score"],
+            "previous_posture_score": None,
+            "change_timeline": _collect_timeline_events(db, biz_id, limit=40),
+        }
+
+    curr_hosts = set(latest_snap["hostnames"])
+    prev_hosts = set(prev_snap.get("hostnames") or [])
+    new_hosts = sorted(curr_hosts - prev_hosts)
+    removed_hosts = sorted(prev_hosts - curr_hosts)
+
+    curr_ports = latest_snap["ports_map"]
+    prev_ports = prev_snap.get("ports_map") or {}
+    new_ports = [curr_ports[k] for k in sorted(set(curr_ports) - set(prev_ports))]
+
+    curr_open = latest_snap["open_findings"]
+    prev_open = prev_snap.get("open_findings") or {}
+    new_findings = [curr_open[k] for k in set(curr_open) - set(prev_open)]
+    resolved_ids = set(prev_open) - set(curr_open)
+    resolved_list = [
+        latest_snap["resolved_findings"].get(fid) or prev_open[fid]
+        for fid in resolved_ids
+    ]
+
+    dns_changes: list[dict[str, Any]] = []
+    prev_dns = prev_snap.get("dns_map") or {}
+    for host, curr_ips in latest_snap["dns_map"].items():
+        old_ips = prev_dns.get(host)
+        if old_ips is not None and old_ips != curr_ips:
+            dns_changes.append(
+                {"hostname": host, "previous_ips": old_ips, "current_ips": curr_ips}
+            )
+
+    ssl_changes: list[dict[str, Any]] = []
+    prev_ssl = prev_snap.get("ssl_map") or {}
+    for host, curr_st in latest_snap["ssl_map"].items():
+        old_st = prev_ssl.get(host)
+        if old_st is not None and old_st != curr_st:
+            ssl_changes.append(
+                {"hostname": host, "previous_status": old_st, "current_status": curr_st}
+            )
+
+    prev_score = int(prev_snap.get("posture_score", current_state["posture_score"]))
+    curr_score = int(current_state["posture_score"])
+
+    return {
+        "business_id": biz_id,
+        "business_name": business.get("business_name", ""),
+        "has_previous_snapshot": True,
+        "latest_snapshot_at": latest_ts,
+        "previous_snapshot_at": _to_aware(prev_snap.get("detected_at")),
+        "newly_discovered_assets": new_hosts,
+        "removed_assets": removed_hosts,
+        "newly_exposed_ports": new_ports,
+        "new_security_findings": new_findings,
+        "resolved_security_findings": resolved_list,
+        "dns_changes": dns_changes,
+        "ssl_changes": ssl_changes,
+        "risk_score_change": curr_score - prev_score,
+        "current_posture_score": curr_score,
+        "previous_posture_score": prev_score,
+        "change_timeline": _collect_timeline_events(db, biz_id, limit=40),
+    }

@@ -55,6 +55,12 @@ def upsert_finding(
                     ),
                     "cve_id": finding_data.get("cve_id")
                     or existing.get("cve_id"),
+                    "cvss_score": finding_data.get("cvss_score")
+                    if finding_data.get("cvss_score") is not None
+                    else existing.get("cvss_score"),
+                    "known_exploited": bool(
+                        finding_data.get("known_exploited", existing.get("known_exploited", False))
+                    ),
                 }
             },
         )
@@ -68,6 +74,8 @@ def upsert_finding(
         "description": finding_data.get("description", ""),
         "severity": finding_data.get("severity", "Informational"),
         "cve_id": finding_data.get("cve_id"),
+        "cvss_score": finding_data.get("cvss_score"),
+        "known_exploited": bool(finding_data.get("known_exploited", False)),
         "affected_service": finding_data.get("affected_service", ""),
         "evidence": finding_data.get("evidence", ""),
         "detection_source": detection_source,

@@ -5,16 +5,23 @@ import { apiClient, API_BASE_URL } from './apiClient';
  */
 export const intelligenceService = {
   // Shadow Assets
-  listShadowAssets: ({ businessId, status, riskLevel, search, includeInventory = false } = {}) => {
+  listShadowAssets: ({ businessId, status, riskLevel, classification, search, includeInventory = false } = {}) => {
     const params = new URLSearchParams();
     if (businessId) params.set('business_id', businessId);
     if (status) params.set('status', status);
     if (riskLevel) params.set('risk_level', riskLevel);
+    if (classification) params.set('classification', classification);
     if (search) params.set('search', search);
     if (includeInventory) params.set('include_inventory', 'true');
     const qs = params.toString();
     return apiClient.get(`/shadow-assets${qs ? `?${qs}` : ''}`);
   },
+
+  analyzeShadowAssets: (businessId, payload = { include_ct_lookup: true, include_ssl_check: true, include_http_headers: true }) =>
+    apiClient.post(`/shadow-assets/business/${businessId}/analyze`, {
+      business_id: businessId,
+      ...payload,
+    }),
 
   approveShadowAsset: (assetId, payload) =>
     apiClient.post(`/shadow-assets/${assetId}/approve`, payload),
@@ -60,6 +67,12 @@ export const intelligenceService = {
   requestRemediationVerification: (taskId, payload) =>
     apiClient.post(`/remediation-tasks/${taskId}/request-verification`, payload),
 
+  runRemediationVerifyCheck: (taskId) =>
+    apiClient.post(`/remediation-tasks/${taskId}/verify-check`, {}),
+
+  listTaskVerifications: (taskId) =>
+    apiClient.get(`/remediation-tasks/${taskId}/verifications`),
+
   // AI Security Assistant
   chatWithAssistant: (payload) =>
     apiClient.post('/ai-assistant/chat', payload),
@@ -92,6 +105,42 @@ export const intelligenceService = {
 
   updateMonitoringSchedule: (scheduleId, payload) =>
     apiClient.patch(`/exposure-monitoring/schedules/${scheduleId}`, payload),
+
+  getAttackSurfaceDiff: (businessId) =>
+    apiClient.get(`/exposure-monitoring/${businessId}/diff`),
+
+  captureAttackSurfaceSnapshot: (businessId) =>
+    apiClient.post(`/exposure-monitoring/${businessId}/snapshot`, {}),
+
+  // Security Posture, Executive Summary, Attack Surface Map, Notifications & Maturity
+  getSecurityPosture: (businessId, recordSnapshot = true) =>
+    apiClient.get(`/security-posture/${businessId}?record_snapshot=${recordSnapshot}`),
+
+  getExecutiveSummary: (businessId) =>
+    apiClient.get(`/executive-summary/${businessId}`),
+
+  getAttackSurfaceMap: (businessId) =>
+    apiClient.get(`/attack-surface-map/${businessId}`),
+
+  listNotifications: (businessId, status) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return apiClient.get(`/notifications/${businessId}${qs}`);
+  },
+
+  updateNotificationStatus: (notificationId, status) =>
+    apiClient.patch(`/notifications/${notificationId}`, { status }),
+
+  markAllNotificationsRead: (businessId) =>
+    apiClient.post(`/notifications/${businessId}/mark-all-read`, {}),
+
+  submitMaturityAssessment: (payload) =>
+    apiClient.post('/security-maturity', payload),
+
+  getLatestMaturity: (businessId) =>
+    apiClient.get(`/security-maturity/${businessId}`),
+
+  listMaturityHistory: (businessId) =>
+    apiClient.get(`/security-maturity/${businessId}/history`),
 
   // ReportLab PDF Reports
   generateReport: (payload) =>

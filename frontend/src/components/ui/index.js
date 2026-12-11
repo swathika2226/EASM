@@ -1,5 +1,6 @@
 export { default as Button } from './Button';
 export { default as Card } from './Card';
+export { DonutGauge, HorizontalBarChart, SparklineTrendChart } from './Charts';
 export { default as ConfirmDialog } from './ConfirmDialog';
 export { default as EmptyState } from './EmptyState';
 export { InputField, SelectField, TextareaField } from './FormControls';

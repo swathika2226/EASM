@@ -25,6 +25,8 @@ export default function PriorityAdvisorPage() {
   const navigate = useNavigate();
   const { businessId, businessProfile } = useClientWorkspace();
   const [roadmap, setRoadmap] = useState(null);
+  const [activeTab, setActiveTab] = useState('all');
+  const [selectedItem, setSelectedItem] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [creatingId, setCreatingId] = useState('');
@@ -98,6 +100,24 @@ export default function PriorityAdvisorPage() {
 
   const counts = roadmap?.bucket_counts || {};
   const items = roadmap?.items || [];
+  const quickWins = roadmap?.quick_wins || [];
+  const criticalIssues = roadmap?.critical_issues || [];
+  const overdueFixes = roadmap?.overdue_fixes || [];
+  const roadmapBuckets = roadmap?.roadmap_7_30_90 || {};
+  const beforeAfter = roadmap?.before_after_comparison || {};
+
+  const visibleItems =
+    activeTab === 'quick_wins'
+      ? quickWins
+      : activeTab === 'critical'
+        ? criticalIssues
+        : activeTab === '7_day'
+          ? roadmapBuckets['7_day'] || []
+          : activeTab === '30_day'
+            ? roadmapBuckets['30_day'] || []
+            : activeTab === '90_day'
+              ? roadmapBuckets['90_day'] || []
+              : items;
 
   const columns = [
     {
@@ -111,7 +131,7 @@ export default function PriorityAdvisorPage() {
       render: (title, row) => (
         <div className="max-w-md space-y-1">
           <div className="font-medium text-slate-100">{title}</div>
-          <div className="text-[11px] text-slate-400">{row.why_fix_first}</div>
+          <div className="text-[11px] text-slate-400">{row.what_to_fix_first || row.why_fix_first}</div>
         </div>
       ),
     },
@@ -120,37 +140,47 @@ export default function PriorityAdvisorPage() {
       key: 'priority_bucket',
       header: 'Priority Tier',
       render: (bucket, row) => (
-        <StatusBadge variant={BUCKET_VARIANT[bucket] || 'neutral'} size="sm">
-          {bucket} ({row.priority_score})
-        </StatusBadge>
+        <div className="space-y-1">
+          <StatusBadge variant={BUCKET_VARIANT[bucket] || 'neutral'} size="sm">
+            {row.priority_classification || bucket} ({row.priority_score})
+          </StatusBadge>
+          <div className="text-[11px] text-slate-500">
+            {row.timeline_bucket?.replace('_', '-')} window · {row.estimated_effort}
+          </div>
+        </div>
       ),
     },
-    { key: 'estimated_effort', header: 'Effort' },
     {
       key: 'finding_id',
-      header: 'Tracking',
+      header: 'Guide & Tracking',
       align: 'right',
-      render: (_, row) =>
-        row.has_remediation_task ? (
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={CheckCircle2}
-            onClick={() => navigate('/client/remediation-tracking')}
-          >
-            {row.remediation_task_status?.replace(/_/g, ' ') || 'Tracked'}
+      render: (_, row) => (
+        <div className="inline-flex items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setSelectedItem(row)}>
+            7-Step Guide
           </Button>
-        ) : (
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={ClipboardList}
-            isLoading={creatingId === row.finding_id}
-            onClick={() => handleCreateTask(row)}
-          >
-            Track Fix
-          </Button>
-        ),
+          {row.has_remediation_task ? (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={CheckCircle2}
+              onClick={() => navigate('/client/remediation-tracking')}
+            >
+              {row.remediation_task_status?.replace(/_/g, ' ') || 'Tracked'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={ClipboardList}
+              isLoading={creatingId === row.finding_id}
+              onClick={() => handleCreateTask(row)}
+            >
+              Track Fix
+            </Button>
+          )}
+        </div>
+      ),
     },
   ];
 
@@ -194,39 +224,75 @@ export default function PriorityAdvisorPage() {
         <StatCard
           label="Immediate Action"
           value={counts['Immediate Action'] ?? 0}
-          helperText="Fix now (Critical / highest exposure)"
+          helperText={`${criticalIssues.length} critical/urgent issue(s)`}
           icon={ListChecks}
         />
         <StatCard
-          label="Short-Term Priority"
-          value={counts['Short-Term Priority'] ?? 0}
-          helperText="Address within current sprint"
+          label="Quick Wins"
+          value={quickWins.length}
+          helperText="Fast configuration fixes"
           icon={ListChecks}
         />
         <StatCard
-          label="Scheduled Maintenance"
-          value={counts['Scheduled Maintenance'] ?? 0}
-          helperText="Plan into routine hardening"
+          label="Overdue Fixes"
+          value={overdueFixes.length}
+          helperText="Tasks past due date"
           icon={ListChecks}
         />
         <StatCard
-          label="Monitor / Informational"
-          value={counts['Monitor / Informational'] ?? 0}
-          helperText="Low urgency / observation"
-          icon={ListChecks}
+          label="Before → Projected Posture"
+          value={`${beforeAfter.current_posture_score ?? 0} → ${beforeAfter.projected_posture_after_top_fixes ?? 0}`}
+          helperText={`${beforeAfter.verified_resolved_tasks ?? 0} verified resolved`}
+          icon={CheckCircle2}
         />
       </div>
 
+      <Card title="7-Day, 30-Day & 90-Day Improvement Roadmap">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'all', label: `All (${items.length})` },
+            { id: 'critical', label: `Critical Issues (${criticalIssues.length})` },
+            { id: 'quick_wins', label: `Quick Wins (${quickWins.length})` },
+            { id: '7_day', label: `7-Day Plan (${(roadmapBuckets['7_day'] || []).length})` },
+            { id: '30_day', label: `30-Day Plan (${(roadmapBuckets['30_day'] || []).length})` },
+            { id: '90_day', label: `90-Day Plan (${(roadmapBuckets['90_day'] || []).length})` },
+          ].map((tab) => (
+            <Button
+              key={tab.id}
+              variant={activeTab === tab.id ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </Button>
+          ))}
+        </div>
+      </Card>
+
       <Table
         columns={columns}
-        data={items}
+        data={visibleItems}
         emptyState={{
           icon: ListChecks,
-          title: 'No open findings to prioritize',
+          title: 'No open findings in this priority view',
           description:
             'Run controlled vulnerability assessments on verified targets to generate prioritized remediation steps.',
         }}
       />
+
+      {selectedItem && (
+        <Card title={`7-Part Fix Guidance: ${selectedItem.finding_title}`} action={<Button variant="outline" size="sm" onClick={() => setSelectedItem(null)}>Close</Button>}>
+          <div className="grid grid-cols-1 gap-3 text-xs text-slate-300 md:grid-cols-2">
+            <div><strong className="text-slate-100">1. What is wrong?</strong><p className="mt-0.5 text-slate-400">{selectedItem.what_is_wrong}</p></div>
+            <div><strong className="text-slate-100">2. Why does it matter?</strong><p className="mt-0.5 text-slate-400">{selectedItem.why_it_matters}</p></div>
+            <div><strong className="text-slate-100">3. Which asset is affected?</strong><p className="mt-0.5 text-slate-400">{selectedItem.affected_asset}</p></div>
+            <div><strong className="text-slate-100">4. What should be fixed first?</strong><p className="mt-0.5 text-slate-400">{selectedItem.what_to_fix_first}</p></div>
+            <div><strong className="text-slate-100">5. How can it be fixed?</strong><p className="mt-0.5 text-slate-400">{selectedItem.how_to_fix}</p></div>
+            <div><strong className="text-slate-100">6. How can the fix be verified?</strong><p className="mt-0.5 text-slate-400">{selectedItem.how_to_verify}</p></div>
+            <div className="md:col-span-2"><strong className="text-slate-100">7. Expected improvement:</strong> <span className="text-emerald-300">{selectedItem.expected_improvement}</span></div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

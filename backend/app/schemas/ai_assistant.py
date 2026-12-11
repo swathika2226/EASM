@@ -10,6 +10,7 @@ class AiChatRequest(BaseModel):
     business_id: str = Field(..., min_length=1)
     message: str = Field(..., min_length=2, max_length=2000)
     conversation_id: str | None = None
+    allow_fallback: bool = False
 
 
 class AiMessageEntry(BaseModel):
@@ -33,6 +34,7 @@ class AiChatResponse(BaseModel):
     cited_finding_ids: list[str] = Field(default_factory=list)
     cited_asset_names: list[str] = Field(default_factory=list)
     evidence_summary: dict[str, int]
+    fallback_used: bool = False
     created_at: datetime
 
 

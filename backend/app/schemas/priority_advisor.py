@@ -28,18 +28,34 @@ class PriorityFindingItem(BaseModel):
     finding_title: str
     severity: str
     cve_id: str | None = None
+    cvss_score: float | None = None
+    internet_exposure: str = "External"
+    known_exploitation_evidence: bool = False
+    business_impact_score: int = 0
+    finding_confidence: int = 75
+    remediation_available: bool = True
     validation_status: str
     asset_id: str
     asset_name: str
     asset_importance: str
     priority_score: int
     priority_bucket: PriorityBucket
+    priority_classification: str = "High Priority"
+    timeline_bucket: Literal["7_day", "30_day", "90_day"] = "30_day"
     estimated_effort: RemediationEffort
     why_fix_first: str
+    what_is_wrong: str = ""
+    why_it_matters: str = ""
+    affected_asset: str = ""
+    what_to_fix_first: str = ""
+    how_to_fix: str = ""
+    how_to_verify: str = ""
+    expected_improvement: str = ""
     actionable_steps: list[str]
     has_remediation_task: bool = False
     remediation_task_id: str | None = None
     remediation_task_status: str | None = None
+    is_overdue: bool = False
 
 
 class PriorityAdvisorResponse(BaseModel):
@@ -49,7 +65,13 @@ class PriorityAdvisorResponse(BaseModel):
     business_name: str
     total_actionable_findings: int
     bucket_counts: dict[str, int]
+    classification_counts: dict[str, int] = Field(default_factory=dict)
     items: list[PriorityFindingItem]
+    quick_wins: list[PriorityFindingItem] = Field(default_factory=list)
+    critical_issues: list[PriorityFindingItem] = Field(default_factory=list)
+    overdue_fixes: list[dict[str, Any]] = Field(default_factory=list)
+    roadmap_7_30_90: dict[str, list[PriorityFindingItem]] = Field(default_factory=dict)
+    before_after_comparison: dict[str, Any] = Field(default_factory=dict)
     data_availability_note: str = ""
     generated_at: datetime
 
@@ -102,8 +124,10 @@ class RemediationTaskResponse(BaseModel):
     due_date: datetime | None = None
     notes: str = ""
     verification_notes: str = ""
+    verification_outcome: str = "pending_verification"
     verification_scan_id: str | None = None
     verification_scan_note: str = ""
+    history: list[dict[str, Any]] = Field(default_factory=list)
     created_by: str
     verified_by: str | None = None
     verified_at: datetime | None = None

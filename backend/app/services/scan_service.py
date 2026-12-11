@@ -13,7 +13,13 @@ from app.models.collections import (
     serialize_document,
     utc_now,
 )
-from app.services import discovery_service, finding_service, nvd_service
+from app.services import (
+    discovery_service,
+    exposure_monitoring_service,
+    finding_service,
+    notification_service,
+    nvd_service,
+)
 from app.services.audit_service import record_audit_log
 from app.services.scanners.amass_runner import run_amass_passive_discovery
 from app.services.scanners.base import (
@@ -22,6 +28,7 @@ from app.services.scanners.base import (
 )
 from app.services.scanners.nmap_runner import run_nmap_service_scan
 from app.services.scanners.nuclei_runner import run_nuclei_safe_scan
+from app.services.scanners.passive_enrichment import fetch_crtsh_subdomains
 from app.services.scope_validator import (
     validate_active_assessment_target,
     validate_discovery_target,
@@ -134,13 +141,26 @@ def _execute_discovery_job(
         if _is_cancelled(db, scan_id):
             return
 
+        ct_hosts = fetch_crtsh_subdomains(domain_name)
+        source_map: dict[str, str] = {}
+        for h in ct_hosts:
+            source_map[h] = "certificate_transparency_crtsh"
+        for h in hostnames:
+            source_map[h] = (
+                "amass_and_crtsh"
+                if h in source_map
+                else "owasp_amass_passive"
+            )
+        merged_hosts = sorted(set(hostnames) | set(ct_hosts))
+
         _mark_scan_status(db, scan_id, status="running", progress=80)
         summary = discovery_service.save_discovered_subdomains(
             db,
             business_id=business_id,
             parent_domain=domain_name,
             scan_id=scan_id,
-            hostnames=hostnames,
+            hostnames=merged_hosts,
+            source_map=source_map,
         )
         _mark_scan_status(
             db,
@@ -158,6 +178,13 @@ def _execute_discovery_job(
             user=actor,
             metadata={"scan_type": "passive_discovery", **summary},
         )
+        try:
+            exposure_monitoring_service.capture_attack_surface_snapshot(
+                db, business_id, actor
+            )
+            notification_service.sync_notifications_for_business(db, business_id)
+        except Exception:
+            logger.debug("Post-discovery snapshot/notification sync skipped")
     except (ScannerUnavailableError, ScannerExecutionError) as exc:
         if not _is_cancelled(db, scan_id):
             _mark_scan_status(
@@ -253,6 +280,7 @@ def _execute_service_assessment_job(
                         "description": cve.get("description", ""),
                         "severity": cve.get("severity", "Informational"),
                         "cve_id": cve.get("cve_id"),
+                        "cvss_score": cve.get("cvss_score"),
                         "affected_service": f'{svc["port"]}/{svc["protocol"]} {product} {version}',
                         "evidence": (
                             f'Nmap detected service banner "{svc.get("banner", "")}" on port {svc["port"]}/{svc["protocol"]}; '
@@ -290,6 +318,13 @@ def _execute_service_assessment_job(
                 "cve_candidates_logged": cve_findings_created,
             },
         )
+        try:
+            exposure_monitoring_service.capture_attack_surface_snapshot(
+                db, business_id, actor
+            )
+            notification_service.sync_notifications_for_business(db, business_id)
+        except Exception:
+            logger.debug("Post-service snapshot/notification sync skipped")
     except (ScannerUnavailableError, ScannerExecutionError) as exc:
         if not _is_cancelled(db, scan_id):
             _mark_scan_status(
@@ -357,6 +392,8 @@ def _execute_vulnerability_assessment_job(
                         finding["description"] = cve_details["description"]
                     if cve_details.get("severity"):
                         finding["severity"] = cve_details["severity"]
+                    if cve_details.get("cvss_score") is not None:
+                        finding["cvss_score"] = cve_details["cvss_score"]
 
             saved = finding_service.upsert_finding(
                 db,
@@ -392,6 +429,13 @@ def _execute_vulnerability_assessment_job(
                 "findings_count": len(raw_findings),
             },
         )
+        try:
+            exposure_monitoring_service.capture_attack_surface_snapshot(
+                db, business_id, actor
+            )
+            notification_service.sync_notifications_for_business(db, business_id)
+        except Exception:
+            logger.debug("Post-vulnerability snapshot/notification sync skipped")
     except (ScannerUnavailableError, ScannerExecutionError) as exc:
         if not _is_cancelled(db, scan_id):
             _mark_scan_status(

@@ -101,6 +101,9 @@ class MongoDBConnection:
         db[COLLECTIONS["discovered_assets"]].create_index(
             [("business_id", ASCENDING), ("review_status", ASCENDING)]
         )
+        db[COLLECTIONS["asset_discovery_evidence"]].create_index(
+            [("business_id", ASCENDING), ("hostname", ASCENDING), ("observed_at", DESCENDING)]
+        )
         db[COLLECTIONS["scans"]].create_index(
             [("business_id", ASCENDING), ("created_at", DESCENDING)]
         )
@@ -132,11 +135,26 @@ class MongoDBConnection:
         db[COLLECTIONS["remediation_tasks"]].create_index(
             [("finding_id", ASCENDING)]
         )
+        db[COLLECTIONS["remediation_verifications"]].create_index(
+            [("business_id", ASCENDING), ("task_id", ASCENDING), ("checked_at", DESCENDING)]
+        )
         db[COLLECTIONS["ai_conversations"]].create_index(
             [("user_id", ASCENDING), ("business_id", ASCENDING), ("updated_at", DESCENDING)]
         )
         db[COLLECTIONS["exposure_events"]].create_index(
             [("business_id", ASCENDING), ("detected_at", DESCENDING)]
+        )
+        db[COLLECTIONS["attack_surface_changes"]].create_index(
+            [("business_id", ASCENDING), ("detected_at", DESCENDING)]
+        )
+        db[COLLECTIONS["security_posture_history"]].create_index(
+            [("business_id", ASCENDING), ("calculated_at", DESCENDING)]
+        )
+        db[COLLECTIONS["notifications"]].create_index(
+            [("business_id", ASCENDING), ("status", ASCENDING), ("created_at", DESCENDING)]
+        )
+        db[COLLECTIONS["security_maturity_assessments"]].create_index(
+            [("business_id", ASCENDING), ("assessed_at", DESCENDING)]
         )
         db[COLLECTIONS["monitoring_schedules"]].create_index(
             [("business_id", ASCENDING), ("domain_id", ASCENDING), ("scan_type", ASCENDING)]

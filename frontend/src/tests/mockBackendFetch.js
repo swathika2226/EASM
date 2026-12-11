@@ -731,6 +731,27 @@ export function installBackendFetchMock({
       return createJsonResponse(200, monitoringSchedules.find((s) => s.id === sid));
     }
 
+    if (method === 'GET' && path.match(/^\/exposure-monitoring\/[^/]+\/diff$/)) {
+      return createJsonResponse(200, {
+        business_id: business?.id || 'biz_1',
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        has_previous_snapshot: true,
+        latest_snapshot_at: new Date().toISOString(),
+        previous_snapshot_at: new Date().toISOString(),
+        newly_discovered_assets: ['dev.northstarretail.com'],
+        removed_assets: [],
+        newly_exposed_ports: [],
+        new_security_findings: [],
+        resolved_security_findings: [],
+        dns_changes: [],
+        ssl_changes: [],
+        risk_score_change: 4,
+        current_posture_score: 76,
+        previous_posture_score: 72,
+        change_timeline: [],
+      });
+    }
+
     if (method === 'GET' && path.startsWith('/exposure-monitoring/')) {
       return createJsonResponse(200, {
         business_id: business?.id || 'biz_1',
@@ -795,6 +816,123 @@ export function installBackendFetchMock({
           open_remediation_tasks: 0,
         },
       ]);
+    }
+
+    if (method === 'GET' && path.startsWith('/security-posture/')) {
+      return createJsonResponse(200, {
+        business_id: business?.id || 'biz_1',
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        current_score: 76,
+        previous_score: 70,
+        score_delta: 6,
+        posture_grade: 'C',
+        trend: 'improved',
+        categories: [
+          { category: 'Vulnerability Findings', score: 72, weight_percent: 25, status: 'Moderate', summary: '1 open finding' },
+          { category: 'External Asset Exposure', score: 85, weight_percent: 15, status: 'Strong', summary: '2 open ports' },
+          { category: 'SSL/TLS Configuration', score: 80, weight_percent: 15, status: 'Moderate', summary: '1 TLS host inspected' },
+          { category: 'Shadow Assets', score: 74, weight_percent: 15, status: 'Moderate', summary: '1 shadow asset' },
+          { category: 'HTTP Security Headers', score: 70, weight_percent: 10, status: 'Moderate', summary: '1 endpoint checked' },
+          { category: 'Email Security (SPF/DMARC)', score: 70, weight_percent: 10, status: 'Moderate', summary: 'SPF present' },
+          { category: 'Remediation Status', score: 85, weight_percent: 10, status: 'Strong', summary: 'Active tracking' },
+        ],
+        main_factors: ['Vulnerability Findings (72/100): 1 open finding'],
+        recommended_actions: ['Enable HSTS and verify shadow assets.'],
+        methodology_note: 'Weighted composite of 7 technical dimensions.',
+        non_certification_disclaimer: 'Internal risk indicator, not a formal security certification.',
+        history: [{ id: 'p1', score: 70 }, { id: 'p2', score: 76 }],
+        calculated_at: new Date().toISOString(),
+      });
+    }
+
+    if (method === 'GET' && path.startsWith('/executive-summary/')) {
+      return createJsonResponse(200, {
+        business_id: business?.id || 'biz_1',
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        overall_security_status: 'Moderate Exposure — Focused Hardening Needed',
+        posture_score: 76,
+        posture_delta: 6,
+        total_assets_discovered: discoveredAssets.length,
+        approved_inventory_count: assets.length,
+        shadow_assets_identified: discoveredAssets.filter((d) => !d.in_asset_inventory).length,
+        total_security_findings: findings.length,
+        severity_breakdown: { Critical: 0, High: 1, Medium: 0, Low: 0, Informational: 0 },
+        highest_risk_issues: [],
+        business_impact_summary: 'Moderate qualitative exposure across customer portal.',
+        top_five_actions: ['Prioritize Critical/High findings.', 'Review shadow assets.'],
+        comparison_with_previous: 'Posture score improved by +6 points.',
+        generated_at: new Date().toISOString(),
+      });
+    }
+
+    if (method === 'GET' && path.startsWith('/attack-surface-map/')) {
+      return createJsonResponse(200, {
+        business_id: business?.id || 'biz_1',
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        nodes: [
+          { id: 'biz:1', type: 'business', label: business?.business_name || 'Northstar Retail LLC', status: 'root', meta: {} },
+          { id: 'dom:1', type: 'domain', label: 'northstarretail.com', status: 'verified', meta: {} },
+        ],
+        edges: [{ source: 'biz:1', target: 'dom:1', relation: 'owns_domain' }],
+        summary: { domains: 1, verified_assets: assets.length, shadow_assets: 0, open_findings: findings.length },
+      });
+    }
+
+    if (method === 'GET' && path.match(/^\/exposure-monitoring\/[^/]+\/diff$/)) {
+      return createJsonResponse(200, {
+        business_id: business?.id || 'biz_1',
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        has_previous_snapshot: true,
+        latest_snapshot_at: new Date().toISOString(),
+        previous_snapshot_at: new Date().toISOString(),
+        newly_discovered_assets: ['dev.northstarretail.com'],
+        removed_assets: [],
+        newly_exposed_ports: [],
+        new_security_findings: [],
+        resolved_security_findings: [],
+        dns_changes: [],
+        ssl_changes: [],
+        risk_score_change: 4,
+        current_posture_score: 76,
+        previous_posture_score: 72,
+        change_timeline: [],
+      });
+    }
+
+    if (method === 'GET' && path.startsWith('/notifications/')) {
+      return createJsonResponse(200, [
+        {
+          id: 'notif_1',
+          business_id: business?.id || 'biz_1',
+          alert_type: 'shadow_asset_discovered',
+          title: 'Unmanaged Shadow Asset: staging.northstarretail.com',
+          message: 'Discovered outside approved inventory.',
+          severity: 'Medium',
+          status: 'unread',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    }
+
+    if (method === 'POST' && path === '/security-maturity') {
+      return createJsonResponse(201, {
+        id: 'mat_1',
+        business_id: body.business_id,
+        business_name: business?.business_name || 'Northstar Retail LLC',
+        overall_score: 63,
+        maturity_level: 'Intermediate',
+        domain_scores: [
+          { domain_key: 'domain_management', label: 'Domain Management', raw_score: 3, max_score: 4, percent_score: 75, notes: '' },
+        ],
+        recommendations: ['Continue regular vulnerability tracking.'],
+        technical_vs_questionnaire_note: 'Self-reported questionnaire maturity reflects governance & operational practices.',
+        assessed_by: currentUser?.id || 'usr_client',
+        assessed_at: new Date().toISOString(),
+      });
+    }
+
+    if (method === 'GET' && path.startsWith('/security-maturity/')) {
+      return createJsonResponse(200, null);
     }
 
     return createJsonResponse(404, {

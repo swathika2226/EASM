@@ -144,10 +144,15 @@ def _gather_grounded_context(
             "scan_type": sc.get("scan_type"),
             "status": sc.get("status"),
             "target": sc.get("target"),
+            "summary": sc.get("summary") or {},
             "completed_at": (
-                sc["completed_at"].isoformat()
-                if hasattr(sc.get("completed_at"), "isoformat")
-                else sc.get("completed_at")
+                sc["completion_time"].isoformat()
+                if hasattr(sc.get("completion_time"), "isoformat")
+                else (
+                    sc["completed_at"].isoformat()
+                    if hasattr(sc.get("completed_at"), "isoformat")
+                    else sc.get("completed_at")
+                )
             ),
         }
         for sc in db[COLLECTIONS["scans"]]
@@ -155,6 +160,45 @@ def _gather_grounded_context(
         .sort("created_at", -1)
         .limit(10)
     ]
+
+    latest_posture = db[COLLECTIONS["security_posture_history"]].find_one(
+        {"business_id": biz_id}, sort=[("calculated_at", -1)]
+    )
+    latest_impact = db[COLLECTIONS["business_impact_assessments"]].find_one(
+        {"business_id": biz_id}, sort=[("created_at", -1)]
+    )
+    latest_maturity = db[COLLECTIONS["security_maturity_assessments"]].find_one(
+        {"business_id": biz_id}, sort=[("assessed_at", -1)]
+    )
+    latest_reports = [
+        {
+            "title": r.get("title"),
+            "report_type": r.get("report_type"),
+            "summary_metrics": r.get("summary_metrics") or {},
+        }
+        for r in db[COLLECTIONS["reports"]]
+        .find({"business_id": biz_id})
+        .sort("generated_at", -1)
+        .limit(5)
+    ]
+
+    cve_ids = list({f.get("cve_id") for f in findings if f.get("cve_id")})
+    cve_intel = []
+    if cve_ids:
+        for cid in cve_ids[:10]:
+            cached = db[COLLECTIONS["cve_cache"]].find_one(
+                {"cache_key": f"cve:{str(cid).upper()}"}
+            )
+            if cached and isinstance(cached.get("payload"), dict):
+                p = cached["payload"]
+                cve_intel.append(
+                    {
+                        "cve_id": p.get("cve_id"),
+                        "cvss_score": p.get("cvss_score"),
+                        "severity": p.get("severity"),
+                        "description": (p.get("description") or "")[:300],
+                    }
+                )
 
     evidence_payload = {
         "business_profile": {
@@ -174,8 +218,35 @@ def _gather_grounded_context(
         "approved_assets": assets,
         "shadow_assets": shadow_assets,
         "security_findings": findings,
+        "cve_intelligence": cve_intel,
         "remediation_tasks": remediation_tasks,
         "recent_scans": recent_scans,
+        "latest_posture_snapshot": (
+            {
+                "score": latest_posture.get("score"),
+                "grade": latest_posture.get("grade"),
+            }
+            if latest_posture
+            else None
+        ),
+        "latest_risk_simulation": (
+            {
+                "scenario_name": latest_impact.get("scenario_name"),
+                "baseline_score": latest_impact.get("baseline_score"),
+                "simulated_score": latest_impact.get("simulated_score"),
+            }
+            if latest_impact
+            else None
+        ),
+        "security_maturity": (
+            {
+                "maturity_level": latest_maturity.get("maturity_level"),
+                "overall_score": latest_maturity.get("overall_score"),
+            }
+            if latest_maturity
+            else None
+        ),
+        "recent_reports": latest_reports,
     }
     summary = {
         "domains": len(domains),
@@ -347,6 +418,142 @@ def _call_llm_provider(
         ) from exc
 
 
+def _build_deterministic_fallback_reply(
+    user_message: str, evidence_payload: dict[str, Any]
+) -> str:
+    """Generate a strict, evidence-grounded plain-English response without an external LLM."""
+    q = user_message.lower()
+    profile = evidence_payload.get("business_profile") or {}
+    biz_name = profile.get("business_name") or "your organization"
+    findings = evidence_payload.get("security_findings") or []
+    shadows = evidence_payload.get("shadow_assets") or []
+    assets = evidence_payload.get("approved_assets") or []
+    scans = evidence_payload.get("recent_scans") or []
+    tasks = evidence_payload.get("remediation_tasks") or []
+    posture = evidence_payload.get("latest_posture_snapshot")
+
+    sev_rank = {"Critical": 5, "High": 4, "Medium": 3, "Low": 2, "Informational": 1}
+    open_findings = [
+        f for f in findings if f.get("validation_status") != "remediated"
+    ]
+    open_findings.sort(
+        key=lambda f: sev_rank.get(f.get("severity", "Informational"), 0),
+        reverse=True,
+    )
+
+    lines: list[str] = [
+        f"[Offline Evidence-Grounded Fallback Mode for {biz_name}]"
+    ]
+
+    if "shadow" in q or "forgotten" in q or "asset" in q:
+        if not shadows:
+            lines.append(
+                f"Currently there are 0 unmanaged shadow assets recorded for {biz_name} "
+                f"and {len(assets)} approved asset(s) in inventory."
+            )
+        else:
+            lines.append(
+                f"{len(shadows)} unmanaged shadow asset(s) were discovered outside your approved inventory:"
+            )
+            for s in shadows[:5]:
+                svcs = ", ".join(
+                    str(sv.get("port")) for sv in (s.get("exposed_services") or []) if isinstance(sv, dict) and sv.get("port")
+                )
+                lines.append(
+                    f"- {s.get('hostname')} (status: {s.get('review_status')})"
+                    + (f" — exposed ports: {svcs}" if svcs else "")
+                )
+            lines.append(
+                "Recommended action: Review each host under Shadow Asset Detection to approve legitimate systems or decommission forgotten ones."
+            )
+        return "\n".join(lines)
+
+    if "email" in q or "spf" in q or "dmarc" in q:
+        email_findings = [
+            f for f in open_findings
+            if any(k in (f.get("title") or "").lower() for k in ("spf", "dmarc", "email", "mail", "smtp"))
+        ]
+        if email_findings:
+            lines.append("Observed email security findings in your records:")
+            for f in email_findings[:4]:
+                lines.append(
+                    f"- [{f.get('severity')}] {f.get('title')}: {f.get('remediation_recommendation') or 'Add SPF and DMARC DNS TXT records.'}"
+                )
+        else:
+            lines.append(
+                f"No email-specific findings are currently logged for {biz_name}. "
+                "To strengthen email anti-spoofing, ensure your verified domain publishes both an SPF (`v=spf1`) and DMARC (`v=DMARC1`) DNS TXT record, then run Shadow/DNS Deep Analysis."
+            )
+        return "\n".join(lines)
+
+    if "scan" in q or "compare" in q or "previous" in q:
+        if not scans:
+            lines.append(
+                f"No scans have been recorded for {biz_name} yet. Verify a domain and start a passive discovery or assessment scan."
+            )
+        else:
+            latest = scans[0]
+            lines.append(
+                f"Latest scan: {latest.get('scan_type')} on {latest.get('target')} (status: {latest.get('status')})."
+            )
+            if len(scans) > 1:
+                prev = scans[1]
+                lines.append(
+                    f"Prior scan: {prev.get('scan_type')} on {prev.get('target')} (status: {prev.get('status')})."
+                )
+            lines.append(
+                f"Total open findings currently in scope: {len(open_findings)}; unmanaged shadow assets: {len(shadows)}."
+            )
+        return "\n".join(lines)
+
+    if "difference" in q or ("critical" in q and "medium" in q and "low" in q):
+        lines.append(
+            "Severity levels indicate urgency and potential business impact:\n"
+            "- Critical: Direct exposure or severe flaw that attackers can exploit immediately (fix within days).\n"
+            "- High: Significant weakness on an important external service requiring urgent remediation.\n"
+            "- Medium: Security hardening gap (e.g., missing headers or expiring TLS) to resolve in the 30-day plan.\n"
+            "- Low / Informational: Minor defense-in-depth observations to monitor."
+        )
+        return "\n".join(lines)
+
+    if not open_findings:
+        lines.append(
+            f"No open security findings are recorded for {biz_name} right now "
+            f"({len(assets)} approved asset(s), {len(shadows)} shadow asset(s)"
+            + (f", posture score {posture['score']}/100" if posture else "")
+            + ")."
+        )
+        if shadows:
+            lines.append(
+                "Next priority: Review the unmanaged shadow assets listed in Shadow Asset Detection."
+            )
+        return "\n".join(lines)
+
+    top = open_findings[:5]
+    lines.append(
+        f"{biz_name} currently has {len(open_findings)} open finding(s) and {len(shadows)} shadow asset(s)"
+        + (f" (Posture Score: {posture['score']}/100, Grade {posture['grade']})" if posture else "")
+        + "."
+    )
+    lines.append("Top prioritized issues based on stored evidence:")
+    for idx, f in enumerate(top, start=1):
+        rec = f.get("remediation_recommendation") or "Review exposure and restrict/patch affected service."
+        cve_str = f" [{f['cve_id']}]" if f.get("cve_id") else ""
+        lines.append(
+            f"{idx}. [{f.get('severity')}]{cve_str} {f.get('title')} (Service: {f.get('affected_service') or 'N/A'}) — Fix: {rec}"
+        )
+
+    if "ignore" in q:
+        lines.append(
+            "If left unresolved, Critical/High exposures can lead to service disruption, customer trust warnings, or unauthorized access to exposed services."
+        )
+    elif "seven" in q or "7" in q or "first" in q or "checklist" in q:
+        lines.append(
+            f"7-Day Action Focus: Start with item #1 ('{top[0].get('title')}'), then track closure in Remediation Center ({len(tasks)} task(s) currently tracked)."
+        )
+    return "\n".join(lines)
+
+
 def chat_with_assistant(
     db: Database,
     payload: AiChatRequest,
@@ -356,7 +563,6 @@ def chat_with_assistant(
     settings = get_settings()
     _enforce_rate_limit(current_user["id"], settings.ai_rate_limit_per_minute)
     business = get_accessible_business(db, payload.business_id, current_user)
-    provider, api_key, model = _select_provider()
 
     conv_col = db[COLLECTIONS["ai_conversations"]]
     existing_conv = None
@@ -378,14 +584,26 @@ def chat_with_assistant(
     )
     system_prompt = _build_system_prompt(evidence_payload)
 
-    reply_text = _call_llm_provider(
-        provider=provider,
-        api_key=api_key,
-        model=model,
-        system_prompt=system_prompt,
-        history=history,
-        user_message=payload.message.strip(),
-    )
+    fallback_used = False
+    try:
+        provider, api_key, model = _select_provider()
+        reply_text = _call_llm_provider(
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            system_prompt=system_prompt,
+            history=history,
+            user_message=payload.message.strip(),
+        )
+    except AiProviderUnavailableError:
+        if not payload.allow_fallback:
+            raise
+        provider = "offline_fallback"
+        model = "deterministic-evidence-grounded"
+        fallback_used = True
+        reply_text = _build_deterministic_fallback_reply(
+            payload.message.strip(), evidence_payload
+        )
 
     cited_findings = [
         fid for fid in known_finding_ids if fid in reply_text
@@ -465,6 +683,7 @@ def chat_with_assistant(
         "cited_finding_ids": cited_findings,
         "cited_asset_names": cited_assets,
         "evidence_summary": summary,
+        "fallback_used": fallback_used,
         "created_at": now,
     }
 

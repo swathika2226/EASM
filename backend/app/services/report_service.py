@@ -25,7 +25,12 @@ from app.models.collections import (
     utc_now,
 )
 from app.schemas.report import ReportGenerateRequest
-from app.services import business_impact_service, priority_advisor_service
+from app.services import (
+    business_impact_service,
+    maturity_service,
+    posture_service,
+    priority_advisor_service,
+)
 from app.services.audit_service import record_audit_log
 from app.utils.config import get_settings
 from app.utils.exceptions import BadRequestError, NotFoundError
@@ -159,6 +164,13 @@ def _gather_report_dataset(
     priority = priority_advisor_service.get_priority_roadmap(
         db, biz_id, current_user
     )
+    posture = posture_service.calculate_security_posture(
+        db, biz_id, current_user, record_snapshot=False
+    )
+    exec_summary = posture_service.get_executive_summary(db, biz_id, current_user)
+    maturity = maturity_service.get_latest_maturity_assessment(
+        db, biz_id, current_user
+    )
     return {
         "domains": domains,
         "inventory": inventory,
@@ -169,6 +181,9 @@ def _gather_report_dataset(
         "scans": scans,
         "impact": impact,
         "priority": priority,
+        "posture": posture,
+        "exec_summary": exec_summary,
+        "maturity": maturity,
     }
 
 
@@ -255,22 +270,47 @@ def _render_pdf_bytes(
     shadow_assets = dataset["shadow_assets"]
     tasks = dataset["tasks"]
     impact = dataset["impact"]
+    posture = dataset["posture"]
+    exec_summary = dataset["exec_summary"]
+    maturity = dataset.get("maturity")
 
     overview_rows = [
         [_safe_p("Metric", cell_style), _safe_p("Observed Value", cell_style)],
         [_safe_p("Industry / Size", cell_style), _safe_p(f"{business.get('industry')} ({business.get('business_size')})", cell_style)],
+        [_safe_p("Security Posture Score", cell_style), _safe_p(f"{posture['current_score']}/100 (Grade {posture['posture_grade']}, Delta {posture['score_delta']:+d})", cell_style)],
         [_safe_p("Verified / Total Domains", cell_style), _safe_p(f"{len(verified_domains)} verified / {len(domains)} registered", cell_style)],
         [_safe_p("Approved Inventory / Shadow Assets", cell_style), _safe_p(f"{len(dataset['inventory'])} approved / {len(shadow_assets)} unmanaged shadow", cell_style)],
         [_safe_p("Active Evidence-Based Findings", cell_style), _safe_p(str(len(findings)), cell_style)],
         [_safe_p("Qualitative Business Impact Score", cell_style), _safe_p(f"{impact['overall_impact_score']}/100 ({impact['overall_impact_level']})", cell_style)],
         [_safe_p("Remediation Tasks Tracked", cell_style), _safe_p(str(len(tasks)), cell_style)],
+        [
+            _safe_p("Questionnaire Maturity (Self-Reported)", cell_style),
+            _safe_p(
+                f"{maturity['maturity_level']} ({maturity['overall_score']}/100)"
+                if maturity
+                else "Not yet submitted",
+                cell_style,
+            ),
+        ],
     ]
     story.append(_styled_table(overview_rows, [2.4 * inch, 4.7 * inch]))
+    story.append(Spacer(1, 0.08 * inch))
+    story.append(
+        _safe_p(
+            posture.get(
+                "non_certification_disclaimer",
+                "Security Posture Score is an internal technical risk indicator, not a formal security certification.",
+            ),
+            muted_style,
+        )
+    )
     story.append(Spacer(1, 0.14 * inch))
 
     # Executive Summary / Impact Context
     if report_type in ("executive", "technical"):
-        story.append(_safe_p("2. Executive Posture & Business Impact", h2_style))
+        story.append(_safe_p("2. Executive Posture, Impact Scenarios & Top Actions", h2_style))
+        story.append(_safe_p(f"Status: {exec_summary['overall_security_status']} — {exec_summary['comparison_with_previous']}", body_style))
+        story.append(Spacer(1, 0.06 * inch))
         story.append(_safe_p(impact["plain_language_summary"], body_style))
         story.append(Spacer(1, 0.08 * inch))
         dims = impact["dimensions"]
@@ -283,6 +323,39 @@ def _render_pdf_bytes(
             [_safe_p("Compliance / Governance Risk", cell_style), _safe_p(dims["compliance_governance_risk"], cell_style)],
         ]
         story.append(_styled_table(dim_rows, [3.2 * inch, 3.9 * inch]))
+        story.append(Spacer(1, 0.1 * inch))
+        scenarios = impact.get("scenario_levels") or []
+        if scenarios:
+            sc_rows = [
+                [
+                    _safe_p("Scenario Level", cell_style),
+                    _safe_p("Est. Downtime", cell_style),
+                    _safe_p("Illustrative Financial Exposure", cell_style),
+                    _safe_p("Customer & Operational Summary", cell_style),
+                ]
+            ]
+            for sc in scenarios:
+                sc_rows.append(
+                    [
+                        _safe_p(sc["scenario_level"], cell_style),
+                        _safe_p(sc["estimated_downtime_hours"], cell_style),
+                        _safe_p(sc["illustrative_financial_exposure"], cell_style),
+                        _safe_p(sc["operational_impact"], cell_style),
+                    ]
+                )
+            story.append(
+                _styled_table(
+                    sc_rows, [1.45 * inch, 1.15 * inch, 1.9 * inch, 2.6 * inch]
+                )
+            )
+            story.append(Spacer(1, 0.06 * inch))
+            story.append(_safe_p(impact.get("illustrative_disclaimer", ""), muted_style))
+        top_actions = exec_summary.get("top_five_actions") or []
+        if top_actions:
+            story.append(Spacer(1, 0.08 * inch))
+            story.append(_safe_p("Top Recommended Management Actions:", body_style))
+            for idx, act in enumerate(top_actions[:5], start=1):
+                story.append(_safe_p(f"{idx}. {act}", cell_style))
         story.append(Spacer(1, 0.14 * inch))
 
     # Security Findings Section
@@ -526,6 +599,8 @@ def generate_pdf_report(
         "remediation_tasks_count": len(dataset["tasks"]),
         "overall_impact_score": dataset["impact"]["overall_impact_score"],
         "overall_impact_level": dataset["impact"]["overall_impact_level"],
+        "posture_score": dataset["posture"]["current_score"],
+        "posture_grade": dataset["posture"]["posture_grade"],
     }
 
     doc = {

@@ -89,3 +89,25 @@ def request_verification_endpoint(
     return priority_advisor_service.request_remediation_verification(
         db, task_id, payload, current_user
     )
+
+
+@router.post("/{task_id}/verify-check")
+def run_verification_check_endpoint(
+    task_id: str,
+    db: Database = Depends(get_database),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Run an authorized non-invasive re-check and compare with original finding evidence."""
+    return priority_advisor_service.run_automated_remediation_verification(
+        db, task_id, current_user
+    )
+
+
+@router.get("/{task_id}/verifications")
+def list_task_verifications_endpoint(
+    task_id: str,
+    db: Database = Depends(get_database),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """List verification check history for a remediation task."""
+    return priority_advisor_service.list_task_verifications(db, task_id, current_user)

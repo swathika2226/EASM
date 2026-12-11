@@ -7,7 +7,7 @@ ImpactLevel = Literal["Critical", "High", "Medium", "Low"]
 
 
 class BusinessImpactSimulateRequest(BaseModel):
-    """Input scenario for qualitative business impact simulation."""
+    """Input scenario for qualitative & illustrative business impact simulation."""
 
     business_id: str = Field(..., min_length=1)
     scenario_name: str = Field(
@@ -24,6 +24,24 @@ class BusinessImpactSimulateRequest(BaseModel):
         None
     )
     affected_service_focus: str | None = Field(default=None, max_length=160)
+    estimated_daily_revenue: float | None = Field(default=None, ge=0)
+    employee_count: int | None = Field(default=None, ge=1)
+    customer_count: int | None = Field(default=None, ge=0)
+    critical_business_services: list[str] | None = None
+    downtime_tolerance_hours: float | None = Field(default=None, ge=0)
+
+
+class ImpactScenarioLevel(BaseModel):
+    """Low / Moderate / High impact scenario projection with transparent assumptions."""
+
+    scenario_level: Literal["Low Impact Scenario", "Moderate Impact Scenario", "High Impact Scenario"]
+    estimated_downtime_hours: str
+    illustrative_financial_exposure: str
+    operational_impact: str
+    customer_impact: str
+    reputation_impact: str
+    regulatory_considerations: str
+    recommended_preventive_action: str
 
 
 class ImpactDimensions(BaseModel):
@@ -50,7 +68,9 @@ class FindingImpactSummary(BaseModel):
     impact_level: ImpactLevel
     affected_business_services: list[str]
     plain_language_impact: str
+    business_consequences: list[str] = Field(default_factory=list)
     contributing_factors: list[str]
+    scenario_levels: list[ImpactScenarioLevel] = Field(default_factory=list)
 
 
 class BusinessImpactOverviewResponse(BaseModel):
@@ -63,6 +83,10 @@ class BusinessImpactOverviewResponse(BaseModel):
     customer_data_sensitivity: str
     compliance_obligations: list[str] = Field(default_factory=list)
     important_services: list[str] = Field(default_factory=list)
+    estimated_daily_revenue: float | None = None
+    employee_count: int | None = None
+    customer_count: int | None = None
+    downtime_tolerance_hours: float | None = None
     active_findings_count: int
     shadow_assets_count: int
     overall_impact_score: int
@@ -70,6 +94,12 @@ class BusinessImpactOverviewResponse(BaseModel):
     dimensions: ImpactDimensions
     key_risk_drivers: list[str]
     plain_language_summary: str
+    scenario_levels: list[ImpactScenarioLevel] = Field(default_factory=list)
+    methodology_and_assumptions: list[str] = Field(default_factory=list)
+    illustrative_disclaimer: str = (
+        "Illustrative estimates only — not guaranteed or actual financial losses. "
+        "Figures are modeled from user-supplied business inputs and open findings."
+    )
     top_finding_impacts: list[FindingImpactSummary]
     data_availability_note: str = ""
     calculated_at: datetime
@@ -96,4 +126,7 @@ class BusinessImpactSimulationResponse(BaseModel):
     simulated_dimensions: ImpactDimensions
     services_protected: list[str]
     simulation_notes: str
+    scenario_levels: list[ImpactScenarioLevel] = Field(default_factory=list)
+    methodology_and_assumptions: list[str] = Field(default_factory=list)
+    illustrative_disclaimer: str = ""
     parameters: dict[str, Any] = Field(default_factory=dict)

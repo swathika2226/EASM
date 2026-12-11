@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   EmptyState,
+  HorizontalBarChart,
   InputField,
   LoadingState,
   SelectField,
@@ -29,6 +30,11 @@ export default function BusinessImpactPage() {
   const [selectedFindingIds, setSelectedFindingIds] = useState([]);
   const [scenarioName, setScenarioName] = useState('Mitigate Top Critical/High Findings');
   const [downtimeOverride, setDowntimeOverride] = useState('');
+  const [dailyRevenue, setDailyRevenue] = useState('');
+  const [employeeCount, setEmployeeCount] = useState('');
+  const [customerCount, setCustomerCount] = useState('');
+  const [downtimeTolerance, setDowntimeTolerance] = useState('');
+  const [criticalServicesInput, setCriticalServicesInput] = useState('');
   const [latestSimulation, setLatestSimulation] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -47,6 +53,18 @@ export default function BusinessImpactPage() {
       ]);
       setImpact(overviewData);
       setHistory(Array.isArray(historyData) ? historyData : []);
+      if (overviewData?.estimated_daily_revenue != null && !dailyRevenue) {
+        setDailyRevenue(String(overviewData.estimated_daily_revenue));
+      }
+      if (overviewData?.employee_count != null && !employeeCount) {
+        setEmployeeCount(String(overviewData.employee_count));
+      }
+      if (overviewData?.customer_count != null && !customerCount) {
+        setCustomerCount(String(overviewData.customer_count));
+      }
+      if (overviewData?.downtime_tolerance_hours != null && !downtimeTolerance) {
+        setDowntimeTolerance(String(overviewData.downtime_tolerance_hours));
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -75,11 +93,20 @@ export default function BusinessImpactPage() {
     setIsSimulating(true);
     setFeedback(null);
     try {
+      const parsedServices = criticalServicesInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       const res = await intelligenceService.simulateBusinessImpact({
         business_id: businessId,
         scenario_name: scenarioName.trim() || 'Remediation Scenario',
         remediated_finding_ids: selectedFindingIds,
         downtime_sensitivity_override: downtimeOverride || undefined,
+        estimated_daily_revenue: dailyRevenue ? Number(dailyRevenue) : undefined,
+        employee_count: employeeCount ? Number(employeeCount) : undefined,
+        customer_count: customerCount ? Number(customerCount) : undefined,
+        downtime_tolerance_hours: downtimeTolerance ? Number(downtimeTolerance) : undefined,
+        critical_business_services: parsedServices.length ? parsedServices : undefined,
       });
       setLatestSimulation(res);
       setFeedback({
@@ -199,6 +226,52 @@ export default function BusinessImpactPage() {
               options={['Low', 'Medium', 'High', 'Critical']}
               placeholder="Use saved business profile sensitivity"
             />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <InputField
+                id="sim-daily-revenue"
+                type="number"
+                min="0"
+                label="Estimated Daily Revenue (USD)"
+                value={dailyRevenue}
+                onChange={(e) => setDailyRevenue(e.target.value)}
+                placeholder="e.g., 5000"
+              />
+              <InputField
+                id="sim-downtime-tolerance"
+                type="number"
+                min="0"
+                step="0.5"
+                label="Downtime Tolerance (Hours)"
+                value={downtimeTolerance}
+                onChange={(e) => setDowntimeTolerance(e.target.value)}
+                placeholder="e.g., 4"
+              />
+              <InputField
+                id="sim-employees"
+                type="number"
+                min="1"
+                label="Number of Employees"
+                value={employeeCount}
+                onChange={(e) => setEmployeeCount(e.target.value)}
+                placeholder="e.g., 25"
+              />
+              <InputField
+                id="sim-customers"
+                type="number"
+                min="0"
+                label="Number of Customers"
+                value={customerCount}
+                onChange={(e) => setCustomerCount(e.target.value)}
+                placeholder="e.g., 1200"
+              />
+            </div>
+            <InputField
+              id="sim-critical-services"
+              label="Critical Business Services (comma-separated)"
+              value={criticalServicesInput}
+              onChange={(e) => setCriticalServicesInput(e.target.value)}
+              placeholder="e.g., Online Checkout, Customer Portal"
+            />
 
             <div className="space-y-2">
               <div className="text-xs font-medium text-slate-300">
@@ -299,7 +372,14 @@ export default function BusinessImpactPage() {
               <p className="text-slate-300">{latestSimulation.simulation_notes}</p>
             </div>
           ) : (
-            <div className="space-y-2 text-xs text-slate-300">
+            <div className="space-y-4 text-xs text-slate-300">
+              <HorizontalBarChart
+                items={[
+                  { label: 'Overall Qualitative Impact', value: impact?.overall_impact_score ?? 0 },
+                  { label: 'Active Findings Count (scaled)', value: Math.min(100, (impact?.active_findings_count ?? 0) * 15), displayValue: `${impact?.active_findings_count ?? 0} finding(s)` },
+                  { label: 'Shadow Asset Exposure (scaled)', value: Math.min(100, (impact?.shadow_assets_count ?? 0) * 20), displayValue: `${impact?.shadow_assets_count ?? 0} shadow(s)` },
+                ]}
+              />
               <div className="font-semibold text-slate-100">Key Risk Drivers</div>
               <ul className="list-disc space-y-1 pl-4 text-slate-400">
                 {(impact?.key_risk_drivers || []).map((drv) => (
@@ -310,6 +390,55 @@ export default function BusinessImpactPage() {
           )}
         </Card>
       </div>
+
+      {/* Three Scenario Levels + Assumptions */}
+      {(latestSimulation?.scenario_levels || impact?.scenario_levels)?.length > 0 && (
+        <Card
+          title="Three Impact Scenario Levels (Illustrative)"
+          subtitle={(latestSimulation?.illustrative_disclaimer || impact?.illustrative_disclaimer)}
+        >
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {(latestSimulation?.scenario_levels || impact?.scenario_levels).map((sc) => (
+              <div
+                key={sc.scenario_level}
+                className="space-y-2 rounded-lg border border-slate-800 bg-[#111827] p-4 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-100">{sc.scenario_level}</span>
+                  <StatusBadge
+                    variant={
+                      sc.scenario_level.startsWith('High')
+                        ? 'critical'
+                        : sc.scenario_level.startsWith('Moderate')
+                          ? 'medium'
+                          : 'low'
+                    }
+                    size="sm"
+                  >
+                    {sc.estimated_downtime_hours}
+                  </StatusBadge>
+                </div>
+                <div className="font-medium text-cyan-300">{sc.illustrative_financial_exposure}</div>
+                <p className="text-slate-300"><strong>Operational:</strong> {sc.operational_impact}</p>
+                <p className="text-slate-400"><strong>Customer:</strong> {sc.customer_impact}</p>
+                <p className="text-slate-400"><strong>Reputation:</strong> {sc.reputation_impact}</p>
+                <p className="text-slate-400"><strong>Regulatory:</strong> {sc.regulatory_considerations}</p>
+                <p className="text-emerald-300"><strong>Preventive Action:</strong> {sc.recommended_preventive_action}</p>
+              </div>
+            ))}
+          </div>
+          {(latestSimulation?.methodology_and_assumptions || impact?.methodology_and_assumptions)?.length > 0 && (
+            <div className="mt-4 rounded-lg border border-slate-800 bg-[#0B1120] p-3 text-[11px] text-slate-400">
+              <div className="mb-1 font-semibold text-slate-200">Calculation Methodology & Assumptions</div>
+              <ul className="list-disc space-y-0.5 pl-4">
+                {(latestSimulation?.methodology_and_assumptions || impact?.methodology_and_assumptions).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card title="Saved Simulation History">
         <Table

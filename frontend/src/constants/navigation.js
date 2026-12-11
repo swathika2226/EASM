@@ -1,16 +1,23 @@
 import {
   Activity,
+  Award,
+  Bell,
   Bot,
+  Bug,
   Building2,
   ClipboardCheck,
   Database,
   FileSearch,
   FileText,
   FolderKanban,
+  Gauge,
+  GitCompare,
   Globe,
+  History,
   Layers,
   LayoutDashboard,
   ListChecks,
+  Network,
   Radar,
   Settings,
   ShieldAlert,
@@ -158,6 +165,14 @@ export const CLIENT_NAV_SECTIONS = [
         description:
           'Central workspace overview for external attack surface posture and readiness.',
       },
+      {
+        id: 'security-posture',
+        label: 'Security Posture Score',
+        path: '/client/security-posture',
+        icon: Gauge,
+        description:
+          'Weighted 0–100 security posture score, trend history, and scoring methodology.',
+      },
     ],
   },
   {
@@ -189,6 +204,22 @@ export const CLIENT_NAV_SECTIONS = [
           'Map internet-facing domains, subdomains, IP ranges, and public services.',
       },
       {
+        id: 'shadow-assets',
+        label: 'Shadow Assets',
+        path: '/client/shadow-assets',
+        icon: Layers,
+        description:
+          'Identify unmanaged, forgotten, or unverified external-facing infrastructure.',
+      },
+      {
+        id: 'attack-surface-map',
+        label: 'Attack Surface Map',
+        path: '/client/attack-surface-map',
+        icon: Network,
+        description:
+          'Interactive visual relationship map connecting domains, assets, ports, and findings.',
+      },
+      {
         id: 'security-assessment',
         label: 'Security Assessment',
         path: '/client/security-assessment',
@@ -197,12 +228,12 @@ export const CLIENT_NAV_SECTIONS = [
           'Evaluate exposed services, misconfigurations, and external risk findings.',
       },
       {
-        id: 'shadow-assets',
-        label: 'Shadow Assets',
-        path: '/client/shadow-assets',
-        icon: Layers,
+        id: 'vulnerability-intelligence',
+        label: 'Vulnerability Intelligence',
+        path: '/client/vulnerability-intelligence',
+        icon: Bug,
         description:
-          'Identify unmanaged, forgotten, or unverified external-facing infrastructure.',
+          'Inspect CVE references, CVSS scores, affected software, and exploitation context.',
       },
     ],
   },
@@ -224,7 +255,7 @@ export const CLIENT_NAV_SECTIONS = [
         path: '/client/priority-advisor',
         icon: ListChecks,
         description:
-          'Structured remediation sequencing tailored for small business teams.',
+          'Structured remediation sequencing and 7/30/90-day roadmap for small business teams.',
       },
       {
         id: 'ai-assistant',
@@ -233,6 +264,14 @@ export const CLIENT_NAV_SECTIONS = [
         icon: Bot,
         description:
           'Evidence-based security guidance and plain-language risk explanations.',
+      },
+      {
+        id: 'security-maturity',
+        label: 'Security Maturity',
+        path: '/client/security-maturity',
+        icon: Award,
+        description:
+          'Questionnaire-based 8-domain security maturity assessment and guidance.',
       },
     ],
   },
@@ -249,12 +288,36 @@ export const CLIENT_NAV_SECTIONS = [
           'Continuous tracking of external changes and newly exposed endpoints.',
       },
       {
+        id: 'change-detection',
+        label: 'Change Detection',
+        path: '/client/change-detection',
+        icon: GitCompare,
+        description:
+          'Compare latest and previous attack surface snapshots for drift and score changes.',
+      },
+      {
         id: 'client-remediation-tracking',
         label: 'Remediation Tracking',
         path: '/client/remediation-tracking',
         icon: ClipboardCheck,
         description:
-          'Track fix progress, assign owners, and submit remediations for verification.',
+          'Track fix progress, assign owners, and verify closure with non-invasive checks.',
+      },
+      {
+        id: 'notifications',
+        label: 'Notifications',
+        path: '/client/notifications',
+        icon: Bell,
+        description:
+          'Real-time alerts for shadow assets, critical findings, and expiring SSL certificates.',
+      },
+      {
+        id: 'scan-history',
+        label: 'Scan History',
+        path: '/client/scan-history',
+        icon: History,
+        description:
+          'Chronological log of discovery, service, and vulnerability assessments.',
       },
       {
         id: 'client-reports',

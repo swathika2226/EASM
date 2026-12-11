@@ -13,9 +13,14 @@ import { useClientWorkspace } from '../../context/ClientWorkspaceContext';
 import { intelligenceService } from '../../services/intelligenceService';
 
 const STARTER_PROMPTS = [
-  'Summarize my highest-risk open security findings in plain business language.',
-  'Are there any unmanaged shadow assets on my external domain right now?',
-  'Which fix should my IT support team tackle first this week and why?',
+  'What are my biggest security risks?',
+  'Which issue should I fix first?',
+  'Do I have any forgotten internet-facing assets?',
+  'Why is my website at risk?',
+  'How can I improve my email security?',
+  'Explain my latest security scan.',
+  'What happens if I ignore this issue?',
+  'What should I fix within seven days?',
 ];
 
 export default function AiAssistantPage() {
@@ -25,6 +30,7 @@ export default function AiAssistantPage() {
   const [messages, setMessages] = useState([]);
   const [prompt, setPrompt] = useState('');
   const [providerMeta, setProviderMeta] = useState(null);
+  const [allowFallback, setAllowFallback] = useState(true);
   const [feedback, setFeedback] = useState(null);
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [isSending, setIsSending] = useState(false);
@@ -93,6 +99,7 @@ export default function AiAssistantPage() {
         business_id: businessId,
         message: text,
         conversation_id: activeConvId || undefined,
+        allow_fallback: allowFallback,
       });
       setActiveConvId(res.conversation_id);
       setProviderMeta({ provider: res.provider, model: res.model });
@@ -202,9 +209,17 @@ export default function AiAssistantPage() {
                 </StatusBadge>
               )}
             </div>
-            <span className="text-xs text-slate-400">
-              Grounded strictly in your verified business MongoDB records
-            </span>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={allowFallback}
+                  onChange={(e) => setAllowFallback(e.target.checked)}
+                />
+                Offline evidence fallback if LLM unavailable
+              </label>
+              <span>Grounded strictly in your verified business MongoDB records</span>
+            </div>
           </div>
         </Card>
 

@@ -96,6 +96,127 @@ def _match_services(
     return important_services[:2] if important_services else ["Core External Operations"]
 
 
+def _build_consequences_for_finding(
+    finding: dict[str, Any], affected_services: list[str]
+) -> list[str]:
+    title = (finding.get("finding_title") or "").lower()
+    svc_label = ", ".join(affected_services[:2]) or "customer-facing operations"
+    if any(k in title for k in ("ssl", "tls", "certificate", "cert")):
+        return [
+            "Customers may receive browser security warnings when visiting the site.",
+            "Users may lose confidence in the website and abandon checkout or login flows.",
+            "Third-party API integrations and payment webhooks may reject TLS connections.",
+            f"Business transactions on {svc_label} may be interrupted until renewed.",
+        ]
+    if any(k in title for k in ("admin", "database", "mongo", "sql", "rdp", "ssh", "port")):
+        return [
+            "Unauthorized actors could target exposed management or database interfaces.",
+            "Customer records or internal configuration could face elevated breach risk.",
+            f"Emergency containment could disrupt {svc_label} and employee workflows.",
+        ]
+    if any(k in title for k in ("header", "hsts", "csp", "cookie", "x-frame")):
+        return [
+            "Visitors may face higher exposure to clickjacking or session hijacking.",
+            "Security-conscious partners or compliance reviews may flag missing browser protections.",
+            f"Hardening headers on {svc_label} reduces client-side attack surface with minimal effort.",
+        ]
+    return [
+        f"Unmitigated exposure could degrade availability or trust on {svc_label}.",
+        "Incident response and recovery effort could divert staff from normal operations.",
+        "Customer confidence and partner due-diligence posture may be negatively impacted.",
+    ]
+
+
+def _build_scenario_levels(
+    *,
+    overall_score: int,
+    business: dict[str, Any],
+    affected_services: list[str],
+    daily_revenue: float | None = None,
+    employee_count: int | None = None,
+    customer_count: int | None = None,
+    downtime_tolerance_hours: float | None = None,
+    preventive_action: str = "Address prioritized Critical/High exposures and verify fixes in SentinelScope.",
+) -> tuple[list[dict[str, Any]], list[str]]:
+    compliance = business.get("compliance_obligations") or []
+    reg_text = (
+        f"Potential reporting or audit obligations under {', '.join(compliance)}."
+        if compliance
+        else "General data protection and contractual uptime expectations may apply."
+    )
+    svc_text = ", ".join(affected_services[:3]) or "core business services"
+    emp_note = f"{employee_count} employees" if employee_count else "small-business team"
+    cust_note = f"{customer_count:,} customers" if customer_count else "active customers"
+
+    scale = max(0.35, min(1.5, overall_score / 70.0)) if overall_score > 0 else 0.25
+    tol = downtime_tolerance_hours if downtime_tolerance_hours is not None else 4.0
+
+    low_hours = f"{max(0.5, round(0.5 * scale, 1))} - {max(1.0, round(1.5 * scale, 1))} hrs"
+    mod_hours = f"{max(2.0, round(max(2.0, tol * 0.75) * scale, 1))} - {max(4.0, round(max(4.0, tol * 1.5) * scale, 1))} hrs"
+    high_hours = f"{max(6.0, round(max(8.0, tol * 2.5) * scale, 1))} - {max(16.0, round(max(24.0, tol * 4.5) * scale, 1))}+ hrs"
+
+    if daily_revenue is not None and daily_revenue > 0:
+        low_min = round(daily_revenue * 0.10 * scale)
+        low_max = round(daily_revenue * 0.25 * scale)
+        mod_min = round(daily_revenue * 0.40 * scale)
+        mod_max = round(daily_revenue * 0.90 * scale)
+        high_min = round(daily_revenue * 1.20 * scale)
+        high_max = round(daily_revenue * 2.50 * scale)
+        low_fin = f"${low_min:,} - ${low_max:,} (illustrative)"
+        mod_fin = f"${mod_min:,} - ${mod_max:,} (illustrative)"
+        high_fin = f"${high_min:,} - ${high_max:,} (illustrative)"
+    else:
+        low_fin = "Minor productivity / triage cost (enter daily revenue for USD modeling)"
+        mod_fin = "Moderate revenue & support disruption (enter daily revenue for USD modeling)"
+        high_fin = "Significant outage, recovery & churn exposure (enter daily revenue for USD modeling)"
+
+    scenarios = [
+        {
+            "scenario_level": "Low Impact Scenario",
+            "estimated_downtime_hours": low_hours,
+            "illustrative_financial_exposure": low_fin,
+            "operational_impact": f"Localized degradation on {svc_text}; {emp_note} can apply workarounds.",
+            "customer_impact": f"Minimal visible disruption to {cust_note}; occasional retries or warnings.",
+            "reputation_impact": "Limited external visibility if mitigated promptly.",
+            "regulatory_considerations": "Unlikely to trigger formal regulatory notification.",
+            "recommended_preventive_action": preventive_action,
+        },
+        {
+            "scenario_level": "Moderate Impact Scenario",
+            "estimated_downtime_hours": mod_hours,
+            "illustrative_financial_exposure": mod_fin,
+            "operational_impact": f"Temporary interruption of {svc_text}; engineering and support diverted to mitigation.",
+            "customer_impact": f"Noticeable service errors or browser warnings affecting {cust_note}.",
+            "reputation_impact": "Reduced customer confidence and increased support inquiries.",
+            "regulatory_considerations": reg_text,
+            "recommended_preventive_action": preventive_action,
+        },
+        {
+            "scenario_level": "High Impact Scenario",
+            "estimated_downtime_hours": high_hours,
+            "illustrative_financial_exposure": high_fin,
+            "operational_impact": f"Extended outage or incident containment impacting {svc_text} and {emp_note}.",
+            "customer_impact": f"Widespread inability for {cust_note} to transact or trust external portals.",
+            "reputation_impact": "Sustained trust erosion, partner scrutiny, and potential customer churn.",
+            "regulatory_considerations": reg_text,
+            "recommended_preventive_action": preventive_action,
+        },
+    ]
+
+    assumptions = [
+        f"Qualitative risk factor derived from active findings and business context (scale factor {scale:.2f}x).",
+        f"Downtime tolerance baseline: {tol:.1f} hour(s) before severe operational escalation.",
+        (
+            f"Illustrative financial bands scale user-entered daily revenue (${daily_revenue:,.0f}/day) "
+            "by 10-25% (Low), 40-90% (Moderate), and 120-250% (High) * risk scale."
+            if daily_revenue is not None and daily_revenue > 0
+            else "No daily revenue supplied; financial exposure shown qualitatively without fabricated dollar figures."
+        ),
+        "Estimates are illustrative planning aids only and do not represent guaranteed financial losses.",
+    ]
+    return scenarios, assumptions
+
+
 def _evaluate_finding_impact(
     finding: dict[str, Any],
     business: dict[str, Any],
@@ -105,6 +226,10 @@ def _evaluate_finding_impact(
     criticality_override: str | None = None,
     downtime_override: str | None = None,
     service_override: str | None = None,
+    daily_revenue: float | None = None,
+    employee_count: int | None = None,
+    customer_count: int | None = None,
+    downtime_tolerance_hours: float | None = None,
 ) -> dict[str, Any]:
     asset_id = str(finding.get("asset_id") or "")
     asset_info = asset_lookup.get(
@@ -145,6 +270,21 @@ def _evaluate_finding_impact(
     if finding.get("affected_service"):
         factors.append(f"Exposed service/port: {finding['affected_service']}")
 
+    consequences = _build_consequences_for_finding(finding, affected_services)
+    scenario_levels, _ = _build_scenario_levels(
+        overall_score=impact_score,
+        business=business,
+        affected_services=affected_services,
+        daily_revenue=daily_revenue,
+        employee_count=employee_count,
+        customer_count=customer_count,
+        downtime_tolerance_hours=downtime_tolerance_hours,
+        preventive_action=(
+            finding.get("remediation_recommendation")
+            or f"Remediate '{finding.get('finding_title')}' on {asset_info['name']}."
+        ),
+    )
+
     plain_language = (
         f"If exploited, '{finding.get('finding_title')}' on {asset_info['name']} "
         f"could affect {', '.join(affected_services)} with {impact_level.lower()} "
@@ -164,7 +304,9 @@ def _evaluate_finding_impact(
         "impact_level": impact_level,
         "affected_business_services": affected_services,
         "plain_language_impact": plain_language,
+        "business_consequences": consequences,
         "contributing_factors": factors,
+        "scenario_levels": scenario_levels,
     }
 
 
@@ -309,6 +451,20 @@ def get_business_impact_overview(
     posture = _compute_posture_from_findings(
         business, findings, shadow_count, asset_lookup
     )
+    daily_rev = business.get("estimated_daily_revenue")
+    emp_cnt = business.get("employee_count")
+    cust_cnt = business.get("customer_count")
+    tol_hrs = business.get("downtime_tolerance_hours")
+    services = business.get("important_services") or []
+    scenario_levels, assumptions = _build_scenario_levels(
+        overall_score=posture["overall_score"],
+        business=business,
+        affected_services=services,
+        daily_revenue=daily_rev,
+        employee_count=emp_cnt,
+        customer_count=cust_cnt,
+        downtime_tolerance_hours=tol_hrs,
+    )
 
     return {
         "business_id": business["id"],
@@ -317,7 +473,11 @@ def get_business_impact_overview(
         "downtime_sensitivity": business.get("downtime_sensitivity", "Medium"),
         "customer_data_sensitivity": business.get("customer_data_sensitivity", "Moderate"),
         "compliance_obligations": business.get("compliance_obligations", []),
-        "important_services": business.get("important_services", []),
+        "important_services": services,
+        "estimated_daily_revenue": daily_rev,
+        "employee_count": emp_cnt,
+        "customer_count": cust_cnt,
+        "downtime_tolerance_hours": tol_hrs,
         "active_findings_count": len(findings),
         "shadow_assets_count": shadow_count,
         "overall_impact_score": posture["overall_score"],
@@ -325,6 +485,8 @@ def get_business_impact_overview(
         "dimensions": posture["dimensions"],
         "key_risk_drivers": posture["drivers"],
         "plain_language_summary": posture["summary"],
+        "scenario_levels": scenario_levels,
+        "methodology_and_assumptions": assumptions,
         "top_finding_impacts": posture["finding_impacts"][:10],
         "data_availability_note": posture["note"],
         "calculated_at": utc_now(),
@@ -400,6 +562,41 @@ def simulate_business_impact(
             f"from {baseline['overall_score']}/100 to {simulated['overall_score']}/100."
         )
 
+    daily_rev = (
+        payload.estimated_daily_revenue
+        if payload.estimated_daily_revenue is not None
+        else business.get("estimated_daily_revenue")
+    )
+    emp_cnt = (
+        payload.employee_count
+        if payload.employee_count is not None
+        else business.get("employee_count")
+    )
+    cust_cnt = (
+        payload.customer_count
+        if payload.customer_count is not None
+        else business.get("customer_count")
+    )
+    tol_hrs = (
+        payload.downtime_tolerance_hours
+        if payload.downtime_tolerance_hours is not None
+        else business.get("downtime_tolerance_hours")
+    )
+    focus_services = (
+        payload.critical_business_services
+        if payload.critical_business_services
+        else (services_protected or important_services)
+    )
+    scenario_levels, assumptions = _build_scenario_levels(
+        overall_score=simulated["overall_score"],
+        business=business,
+        affected_services=focus_services,
+        daily_revenue=daily_rev,
+        employee_count=emp_cnt,
+        customer_count=cust_cnt,
+        downtime_tolerance_hours=tol_hrs,
+    )
+
     now = utc_now()
     record = {
         "business_id": business["id"],
@@ -417,12 +614,22 @@ def simulate_business_impact(
         "simulated_dimensions": simulated["dimensions"],
         "services_protected": services_protected,
         "simulation_notes": notes,
+        "scenario_levels": scenario_levels,
+        "methodology_and_assumptions": assumptions,
+        "illustrative_disclaimer": (
+            "Illustrative estimates only — not guaranteed or actual financial losses."
+        ),
         "parameters": {
             "remediated_finding_ids": list(remediate_set),
             "asset_id": payload.asset_id,
             "asset_criticality_override": payload.asset_criticality_override,
             "downtime_sensitivity_override": payload.downtime_sensitivity_override,
             "affected_service_focus": payload.affected_service_focus,
+            "estimated_daily_revenue": daily_rev,
+            "employee_count": emp_cnt,
+            "customer_count": cust_cnt,
+            "critical_business_services": payload.critical_business_services,
+            "downtime_tolerance_hours": tol_hrs,
         },
     }
     res = db[COLLECTIONS["business_impact_assessments"]].insert_one(record)

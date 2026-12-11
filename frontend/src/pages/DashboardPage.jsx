@@ -16,6 +16,8 @@ import { AuthAlert } from '../components/auth';
 import {
   Button,
   Card,
+  DonutGauge,
+  HorizontalBarChart,
   LoadingState,
   StatCard,
   StatusBadge,
@@ -24,6 +26,7 @@ import {
 import { useClientWorkspace } from '../context/ClientWorkspaceContext';
 import { assessmentService } from '../services/assessmentService';
 import { DOMAIN_VERIFICATION_STATUS } from '../services/clientWorkspaceService';
+import { intelligenceService } from '../services/intelligenceService';
 
 const SEVERITY_BADGE = {
   Critical: 'critical',
@@ -92,6 +95,8 @@ export default function DashboardPage() {
   const [scans, setScans] = useState([]);
   const [severityCounts, setSeverityCounts] = useState({});
   const [totalFindings, setTotalFindings] = useState(0);
+  const [posture, setPosture] = useState(null);
+  const [execSummary, setExecSummary] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -100,6 +105,8 @@ export default function DashboardPage() {
       setScans([]);
       setSeverityCounts({});
       setTotalFindings(0);
+      setPosture(null);
+      setExecSummary(null);
       return undefined;
     }
 
@@ -109,12 +116,16 @@ export default function DashboardPage() {
       assessmentService
         .listFindings({ businessId, page: 1, pageSize: 5 })
         .catch(() => ({ total: 0, severity_counts: {} })),
-    ]).then(([discList, scanList, findingsRes]) => {
+      intelligenceService.getSecurityPosture(businessId, false).catch(() => null),
+      intelligenceService.getExecutiveSummary(businessId).catch(() => null),
+    ]).then(([discList, scanList, findingsRes, postureRes, execRes]) => {
       if (!active) return;
       setDiscoveredCount(Array.isArray(discList) ? discList.length : 0);
       setScans(Array.isArray(scanList) ? scanList : []);
       setTotalFindings(findingsRes?.total ?? 0);
       setSeverityCounts(findingsRes?.severity_counts || {});
+      setPosture(postureRes);
+      setExecSummary(execRes);
     });
 
     return () => {
@@ -262,6 +273,54 @@ export default function DashboardPage() {
           }}
         />
       </div>
+
+      {/* Posture & Automated Executive Summary */}
+      {posture && (
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+          <Card title="Security Posture Score" subtitle="Weighted 0–100 external risk indicator">
+            <div className="flex items-center gap-4">
+              <DonutGauge score={posture.current_score} grade={posture.posture_grade} label="Posture" size={112} />
+              <div className="space-y-1.5 text-xs">
+                <StatusBadge variant={posture.current_score >= 70 ? 'low' : 'high'} size="sm">
+                  {execSummary?.overall_security_status || `Grade ${posture.posture_grade}`}
+                </StatusBadge>
+                <p className="text-slate-400">{execSummary?.comparison_with_previous}</p>
+                <Button variant="outline" size="sm" onClick={() => navigate('/client/security-posture')}>
+                  View Posture Breakdown
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <Card
+            title="Automated Executive Summary"
+            subtitle={execSummary?.business_impact_summary || 'Management posture overview'}
+            className="xl:col-span-2"
+          >
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
+              <div>
+                <div className="mb-1.5 font-semibold text-slate-200">Top Recommended Actions</div>
+                <ul className="list-disc space-y-1 pl-4 text-slate-300">
+                  {(execSummary?.top_five_actions || posture.recommended_actions || []).slice(0, 5).map((act) => (
+                    <li key={act}>{act}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <div className="mb-1.5 font-semibold text-slate-200">Severity Distribution</div>
+                <HorizontalBarChart
+                  maxValue={Math.max(1, totalFindings)}
+                  items={SEVERITY_ORDER.map((lvl) => ({
+                    label: lvl,
+                    value: severityCounts[lvl] ?? 0,
+                    displayValue: String(severityCounts[lvl] ?? 0),
+                  }))}
+                />
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">

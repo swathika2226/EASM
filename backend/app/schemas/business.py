@@ -36,6 +36,10 @@ class BusinessCreate(BaseModel):
     customer_data_sensitivity: str = Field(default="Moderate", max_length=40)
     compliance_obligations: list[str] = Field(default_factory=list)
     daily_operating_hours: str = Field(default="Business Hours (8x5)", max_length=120)
+    estimated_daily_revenue: float | None = Field(default=None, ge=0)
+    employee_count: int | None = Field(default=None, ge=1)
+    customer_count: int | None = Field(default=None, ge=0)
+    downtime_tolerance_hours: float | None = Field(default=None, ge=0)
     owner_id: str | None = None
 
     @field_validator(
@@ -92,6 +96,10 @@ class BusinessUpdate(BaseModel):
     customer_data_sensitivity: str | None = Field(default=None, max_length=40)
     compliance_obligations: list[str] | None = None
     daily_operating_hours: str | None = Field(default=None, max_length=120)
+    estimated_daily_revenue: float | None = Field(default=None, ge=0)
+    employee_count: int | None = Field(default=None, ge=1)
+    customer_count: int | None = Field(default=None, ge=0)
+    downtime_tolerance_hours: float | None = Field(default=None, ge=0)
 
     @field_validator("primary_domain")
     @classmethod
@@ -133,6 +141,10 @@ class BusinessResponse(BaseModel):
     customer_data_sensitivity: str = "Moderate"
     compliance_obligations: list[str] = Field(default_factory=list)
     daily_operating_hours: str = "Business Hours (8x5)"
+    estimated_daily_revenue: float | None = None
+    employee_count: int | None = None
+    customer_count: int | None = None
+    downtime_tolerance_hours: float | None = None
     assigned_analyst_ids: list[str] = []
     created_at: datetime
     updated_at: datetime

@@ -48,6 +48,8 @@ export default function ShadowAssetsPage() {
   const [summary, setSummary] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  const [includeInventory, setIncludeInventory] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedAsset, setSelectedAsset] = useState(null);
   const [notes, setNotes] = useState('');
@@ -55,6 +57,7 @@ export default function ShadowAssetsPage() {
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   const loadShadowAssets = useCallback(async () => {
     if (!businessId) {
@@ -67,7 +70,9 @@ export default function ShadowAssetsPage() {
         businessId,
         status: statusFilter || undefined,
         riskLevel: riskFilter || undefined,
+        classification: classFilter || undefined,
         search: search || undefined,
+        includeInventory,
       });
       setItems(Array.isArray(res?.items) ? res.items : []);
       setSummary(res?.summary || null);
@@ -79,7 +84,29 @@ export default function ShadowAssetsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [businessId, statusFilter, riskFilter, search]);
+  }, [businessId, statusFilter, riskFilter, classFilter, search, includeInventory]);
+
+  const handleDeepAnalysis = async () => {
+    if (!businessId) return;
+    setIsAnalyzing(true);
+    setFeedback(null);
+    try {
+      const res = await intelligenceService.analyzeShadowAssets(businessId);
+      setItems(Array.isArray(res?.items) ? res.items : []);
+      setSummary(res?.summary || null);
+      setFeedback({
+        type: 'success',
+        message: 'Completed passive CT, DNS, SSL/TLS, and HTTP header shadow analysis.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err.message || 'Unable to run deep shadow analysis.',
+      });
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
 
   useEffect(() => {
     loadShadowAssets();
@@ -156,11 +183,37 @@ export default function ShadowAssetsPage() {
   }
 
   const columns = [
-    { key: 'discovered_hostname', header: 'Discovered Host' },
-    { key: 'parent_domain', header: 'Parent Domain' },
+    {
+      key: 'discovered_hostname',
+      header: 'Asset & Classification',
+      render: (host, row) => (
+        <div className="space-y-1">
+          <div className="font-medium text-slate-100">{host}</div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            <StatusBadge variant="accent" size="sm">
+              {row.asset_classification || 'Potential Shadow Asset'}
+            </StatusBadge>
+            {row.uncertain && (
+              <StatusBadge variant="neutral" size="sm">Uncertain</StatusBadge>
+            )}
+            <span>IPs: {row.ip_addresses?.length ? row.ip_addresses.join(', ') : 'Pending DNS'}</span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'confidence_score',
+      header: 'Confidence',
+      render: (score, row) => (
+        <div className="text-xs">
+          <span className="font-semibold text-cyan-300">{score ?? 50}/100</span>
+          <div className="text-[11px] text-slate-500">{row.discovery_source}</div>
+        </div>
+      ),
+    },
     {
       key: 'risk_indicator',
-      header: 'Risk Indicator',
+      header: 'Risk Level',
       render: (risk) => (
         <StatusBadge variant={RISK_VARIANT[risk] || 'low'} size="sm" dot>
           {risk}
@@ -180,9 +233,13 @@ export default function ShadowAssetsPage() {
       },
     },
     {
-      key: 'linked_findings_count',
-      header: 'Findings',
-      render: (cnt) => <span className="text-xs text-slate-300">{cnt}</span>,
+      key: 'recommended_action',
+      header: 'Recommended Action',
+      render: (action, row) => (
+        <div className="max-w-xs text-xs text-slate-300">
+          {action || row.risk_reason}
+        </div>
+      ),
     },
     {
       key: 'id',
@@ -218,14 +275,25 @@ export default function ShadowAssetsPage() {
               assessment or reject unknown/decommissioned hosts.
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={RefreshCw}
-            onClick={loadShadowAssets}
-          >
-            Refresh
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={ShieldAlert}
+              isLoading={isAnalyzing}
+              onClick={handleDeepAnalysis}
+            >
+              Run Deep CT/DNS/SSL Check
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={RefreshCw}
+              onClick={loadShadowAssets}
+            >
+              Refresh
+            </Button>
+          </div>
         </div>
       </Card>
 
@@ -261,13 +329,27 @@ export default function ShadowAssetsPage() {
       </div>
 
       <Card title="Filter Shadow Assets">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <InputField
             id="shadow-search"
-            label="Search Hostname or Reason"
+            label="Search Hostname, IP, or Reason"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="e.g., staging, vpn, admin..."
+          />
+          <SelectField
+            id="shadow-class-filter"
+            label="Asset Classification"
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            options={[
+              'Verified Asset',
+              'Potential Shadow Asset',
+              'Unverified Asset',
+              'Potentially Abandoned Asset',
+              'Newly Discovered Asset',
+            ]}
+            placeholder="All Classifications"
           />
           <SelectField
             id="shadow-status-filter"
@@ -292,6 +374,14 @@ export default function ShadowAssetsPage() {
             placeholder="All Risk Levels"
           />
         </div>
+        <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+          <input
+            type="checkbox"
+            checked={includeInventory}
+            onChange={(e) => setIncludeInventory(e.target.checked)}
+          />
+          Include verified assets already registered in inventory
+        </label>
       </Card>
 
       <Table
@@ -350,11 +440,36 @@ export default function ShadowAssetsPage() {
       >
         {selectedAsset && (
           <div className="space-y-4 text-xs">
-            <div className="rounded-lg border border-slate-800 bg-[#111827] p-3 text-slate-300">
-              <div className="font-semibold text-slate-100">
-                Why Flagged ({selectedAsset.risk_indicator} Risk)
+            <div className="rounded-lg border border-slate-800 bg-[#111827] p-3 text-slate-300 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-100">
+                  {selectedAsset.asset_classification} · Confidence {selectedAsset.confidence_score}/100 ({selectedAsset.risk_indicator} Risk)
+                </span>
+                {selectedAsset.duplicate_of && (
+                  <StatusBadge variant="medium" size="sm">
+                    Overlaps with {selectedAsset.duplicate_of}
+                  </StatusBadge>
+                )}
               </div>
-              <p className="mt-1 text-slate-400">{selectedAsset.risk_reason}</p>
+              <p className="text-slate-400">{selectedAsset.risk_reason}</p>
+              <div className="grid grid-cols-1 gap-1 pt-1 text-[11px] text-slate-400 sm:grid-cols-2">
+                <div>First Seen: {selectedAsset.first_discovered_at ? new Date(selectedAsset.first_discovered_at).toLocaleString() : '—'}</div>
+                <div>Last Seen: {selectedAsset.last_seen_at ? new Date(selectedAsset.last_seen_at).toLocaleString() : '—'}</div>
+                <div>IPs: {selectedAsset.ip_addresses?.join(', ') || 'None resolved'}</div>
+                <div>SSL: {selectedAsset.ssl_info?.status || 'Not checked'}</div>
+              </div>
+              {selectedAsset.evidence_items?.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-4 pt-1 text-[11px] text-slate-300">
+                  {selectedAsset.evidence_items.map((ev) => (
+                    <li key={ev}>{ev}</li>
+                  ))}
+                </ul>
+              )}
+              {selectedAsset.recommended_action && (
+                <div className="pt-1 text-[11px] text-cyan-300">
+                  Recommended Action: {selectedAsset.recommended_action}
+                </div>
+              )}
             </div>
             <SelectField
               id="approve-importance"

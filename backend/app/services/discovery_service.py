@@ -22,6 +22,8 @@ def save_discovered_subdomains(
     parent_domain: str,
     scan_id: str,
     hostnames: list[str],
+    discovery_source: str = "owasp_amass_passive",
+    source_map: dict[str, str] | None = None,
 ) -> dict[str, int]:
     """Compare discovered subdomains with asset_inventory and store deduplicated records."""
     inventory_docs = list(
@@ -34,6 +36,7 @@ def save_discovered_subdomains(
             inventory_by_host[norm] = str(inv["_id"])
 
     discovered_col = db[COLLECTIONS["discovered_assets"]]
+    evidence_col = db[COLLECTIONS["asset_discovery_evidence"]]
     now = utc_now()
     new_count = 0
     matched_inventory = 0
@@ -43,6 +46,7 @@ def save_discovered_subdomains(
         if not clean_host:
             continue
 
+        host_source = (source_map or {}).get(clean_host, discovery_source)
         inv_id = inventory_by_host.get(clean_host)
         in_inventory = inv_id is not None
         if in_inventory:
@@ -52,6 +56,10 @@ def save_discovered_subdomains(
             {"business_id": business_id, "discovered_hostname": clean_host}
         )
         if existing:
+            prev_sources = existing.get("discovery_sources") or [
+                existing.get("discovery_source", discovery_source)
+            ]
+            merged_sources = list(dict.fromkeys([*prev_sources, host_source]))
             discovered_col.update_one(
                 {"_id": existing["_id"]},
                 {
@@ -59,17 +67,20 @@ def save_discovered_subdomains(
                         "associated_scan_id": scan_id,
                         "in_asset_inventory": in_inventory,
                         "inventory_asset_id": inv_id,
+                        "discovery_sources": merged_sources,
                         "last_seen_at": now,
                     }
                 },
             )
+            asset_id_str = str(existing["_id"])
         else:
-            discovered_col.insert_one(
+            res = discovered_col.insert_one(
                 {
                     "business_id": business_id,
                     "parent_domain": parent_domain,
                     "discovered_hostname": clean_host,
-                    "discovery_source": "owasp_amass_passive",
+                    "discovery_source": host_source,
+                    "discovery_sources": [host_source],
                     "discovery_date": now,
                     "last_seen_at": now,
                     "review_status": "pending_review",
@@ -78,11 +89,29 @@ def save_discovered_subdomains(
                     "in_asset_inventory": in_inventory,
                     "inventory_asset_id": inv_id,
                     "exposed_services": [],
+                    "ip_addresses": [],
+                    "dns_records": {},
+                    "ssl_info": {},
+                    "http_headers_summary": {},
                     "last_assessed_at": None,
                     "review_notes": "",
                 }
             )
+            asset_id_str = str(res.inserted_id)
             new_count += 1
+
+        evidence_col.insert_one(
+            {
+                "business_id": business_id,
+                "asset_id": asset_id_str,
+                "hostname": clean_host,
+                "parent_domain": parent_domain,
+                "scan_id": scan_id,
+                "source": host_source,
+                "in_asset_inventory": in_inventory,
+                "observed_at": now,
+            }
+        )
 
     return {
         "total_discovered": len(hostnames),

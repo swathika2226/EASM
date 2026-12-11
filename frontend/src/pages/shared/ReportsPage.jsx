@@ -27,6 +27,7 @@ export default function ReportsPage() {
   const [reportType, setReportType] = useState('executive');
   const [customTitle, setCustomTitle] = useState('');
   const [reports, setReports] = useState([]);
+  const [execSummary, setExecSummary] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -58,6 +59,17 @@ export default function ReportsPage() {
   useEffect(() => {
     loadBusinessesAndReports();
   }, [loadBusinessesAndReports]);
+
+  useEffect(() => {
+    if (!selectedBusinessId) {
+      setExecSummary(null);
+      return;
+    }
+    intelligenceService
+      .getExecutiveSummary(selectedBusinessId)
+      .then((data) => setExecSummary(data))
+      .catch(() => setExecSummary(null));
+  }, [selectedBusinessId]);
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -196,6 +208,31 @@ export default function ReportsPage() {
 
       {feedback && (
         <AuthAlert type={feedback.type} message={feedback.message} />
+      )}
+
+      {execSummary && (
+        <Card
+          title="Automated Executive Summary"
+          subtitle={`${execSummary.overall_security_status} — Posture Score: ${execSummary.posture_score}/100`}
+        >
+          <div className="grid grid-cols-1 gap-4 text-xs text-slate-300 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <p className="text-slate-200">{execSummary.business_impact_summary}</p>
+              <p className="text-slate-400">{execSummary.comparison_with_previous}</p>
+              <div className="pt-1 text-slate-400">
+                Discovered: {execSummary.total_assets_discovered} | Approved: {execSummary.approved_inventory_count} | Shadow: {execSummary.shadow_assets_identified} | Findings: {execSummary.total_security_findings}
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 font-semibold text-slate-100">Top 5 Recommended Actions</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-slate-300">
+                {(execSummary.top_five_actions || []).map((act) => (
+                  <li key={act}>{act}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </Card>
       )}
 
       <Card title="Generate New PDF Report">

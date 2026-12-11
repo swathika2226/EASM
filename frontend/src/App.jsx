@@ -31,12 +31,19 @@ import AnalystRiskReviewPage from './pages/analyst/AnalystRiskReviewPage';
 import AiAssistantPage from './pages/client/AiAssistantPage';
 import AssetDiscoveryPage from './pages/client/AssetDiscoveryPage';
 import AssetInventoryPage from './pages/client/AssetInventoryPage';
+import AttackSurfaceMapPage from './pages/client/AttackSurfaceMapPage';
 import BusinessImpactPage from './pages/client/BusinessImpactPage';
 import BusinessProfilePage from './pages/client/BusinessProfilePage';
+import ChangeDetectionPage from './pages/client/ChangeDetectionPage';
 import ExposureMonitoringPage from './pages/client/ExposureMonitoringPage';
+import NotificationsPage from './pages/client/NotificationsPage';
 import PriorityAdvisorPage from './pages/client/PriorityAdvisorPage';
+import ScanHistoryPage from './pages/client/ScanHistoryPage';
 import SecurityAssessmentPage from './pages/client/SecurityAssessmentPage';
+import SecurityMaturityPage from './pages/client/SecurityMaturityPage';
+import SecurityPosturePage from './pages/client/SecurityPosturePage';
 import ShadowAssetsPage from './pages/client/ShadowAssetsPage';
+import VulnerabilityIntelligencePage from './pages/client/VulnerabilityIntelligencePage';
 import RemediationTrackingPage from './pages/shared/RemediationTrackingPage';
 import ReportsPage from './pages/shared/ReportsPage';
 import SettingsPage from './pages/shared/SettingsPage';
@@ -94,11 +101,18 @@ export default function App() {
         '/client/asset-discovery',
         '/client/security-assessment',
         '/client/shadow-assets',
+        '/client/attack-surface-map',
+        '/client/vulnerability-intelligence',
         '/client/business-impact',
         '/client/priority-advisor',
         '/client/ai-assistant',
+        '/client/security-posture',
+        '/client/security-maturity',
         '/client/exposure-monitoring',
+        '/client/change-detection',
         '/client/remediation-tracking',
+        '/client/notifications',
+        '/client/scan-history',
         '/client/reports',
         '/client/settings',
       ].includes(item.path)
@@ -194,6 +208,14 @@ export default function App() {
                 element={<ShadowAssetsPage />}
               />
               <Route
+                path="/client/attack-surface-map"
+                element={<AttackSurfaceMapPage />}
+              />
+              <Route
+                path="/client/vulnerability-intelligence"
+                element={<VulnerabilityIntelligencePage />}
+              />
+              <Route
                 path="/client/business-impact"
                 element={<BusinessImpactPage />}
               />
@@ -206,12 +228,32 @@ export default function App() {
                 element={<AiAssistantPage />}
               />
               <Route
+                path="/client/security-posture"
+                element={<SecurityPosturePage />}
+              />
+              <Route
+                path="/client/security-maturity"
+                element={<SecurityMaturityPage />}
+              />
+              <Route
                 path="/client/exposure-monitoring"
                 element={<ExposureMonitoringPage />}
               />
               <Route
+                path="/client/change-detection"
+                element={<ChangeDetectionPage />}
+              />
+              <Route
                 path="/client/remediation-tracking"
                 element={<RemediationTrackingPage />}
+              />
+              <Route
+                path="/client/notifications"
+                element={<NotificationsPage />}
+              />
+              <Route
+                path="/client/scan-history"
+                element={<ScanHistoryPage />}
               />
               <Route path="/client/reports" element={<ReportsPage />} />
               <Route path="/client/settings" element={<SettingsPage />} />

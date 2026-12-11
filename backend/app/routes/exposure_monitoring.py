@@ -12,6 +12,7 @@ from app.schemas.exposure_monitoring import (
     MonitoringScheduleResponse,
     MonitoringScheduleUpdateRequest,
 )
+from app.schemas.posture_and_ops import AttackSurfaceDiffResponse
 from app.services import exposure_monitoring_service
 
 router = APIRouter(prefix="/exposure-monitoring", tags=["Exposure Monitoring"])
@@ -81,6 +82,30 @@ def get_changes_endpoint(
 ) -> dict[str, Any]:
     """Surface change detection summary derived from actual database history."""
     return exposure_monitoring_service.get_exposure_overview(
+        db, business_id, current_user
+    )
+
+
+@router.get("/{business_id}/diff", response_model=AttackSurfaceDiffResponse)
+def get_surface_diff_endpoint(
+    business_id: str,
+    db: Database = Depends(get_database),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Compare latest attack surface snapshot with prior snapshot."""
+    return exposure_monitoring_service.get_attack_surface_diff(
+        db, business_id, current_user
+    )
+
+
+@router.post("/{business_id}/snapshot")
+def capture_surface_snapshot_endpoint(
+    business_id: str,
+    db: Database = Depends(get_database),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Capture a fresh attack surface snapshot for change detection."""
+    return exposure_monitoring_service.capture_attack_surface_snapshot(
         db, business_id, current_user
     )
 

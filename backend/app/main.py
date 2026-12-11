@@ -22,6 +22,7 @@ from app.routes import (
     exposure_monitoring,
     findings,
     health,
+    posture_ops,
     priority_advisor,
     remediation,
     reports,
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_assistant.router, prefix="/api")
     app.include_router(exposure_monitoring.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
+    app.include_router(posture_ops.router, prefix="/api")
     app.include_router(admin.router, prefix="/api")
 
     return app

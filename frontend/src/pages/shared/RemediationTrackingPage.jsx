@@ -132,6 +132,28 @@ export default function RemediationTrackingPage() {
     }
   };
 
+  const handleAutomatedVerifyCheck = async () => {
+    if (!selectedTask) return;
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const res = await intelligenceService.runRemediationVerifyCheck(selectedTask.id);
+      setFeedback({
+        type: res.outcome === 'verified_fixed' ? 'success' : 'info',
+        message: `Verification check (${res.check_type}) outcome: ${res.outcome.replace(/_/g, ' ')} — ${res.latest_evidence}`,
+      });
+      setSelectedTask(null);
+      await loadTasks();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err.message || 'Unable to run verification check.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   if (isLoading && tasks.length === 0) {
     return (
       <LoadingState
@@ -158,13 +180,20 @@ export default function RemediationTrackingPage() {
     { key: 'assigned_to_name', header: 'Owner' },
     {
       key: 'status',
-      header: 'Status',
-      render: (st) => {
+      header: 'Status & Verification',
+      render: (st, row) => {
         const meta = STATUS_BADGE[st] || { label: st, variant: 'neutral' };
         return (
-          <StatusBadge variant={meta.variant} size="sm" dot>
-            {meta.label}
-          </StatusBadge>
+          <div className="space-y-1">
+            <StatusBadge variant={meta.variant} size="sm" dot>
+              {meta.label}
+            </StatusBadge>
+            {row.verification_outcome && (
+              <div className="text-[11px] text-slate-400">
+                Check: {row.verification_outcome.replace(/_/g, ' ')}
+              </div>
+            )}
+          </div>
         );
       },
     },
@@ -286,6 +315,13 @@ export default function RemediationTrackingPage() {
                     Save In Progress
                   </Button>
                   <Button
+                    variant="secondary"
+                    isLoading={isSaving}
+                    onClick={handleAutomatedVerifyCheck}
+                  >
+                    Run Verify Check
+                  </Button>
+                  <Button
                     variant="primary"
                     leftIcon={ShieldCheck}
                     isLoading={isSaving}
@@ -336,6 +372,18 @@ export default function RemediationTrackingPage() {
             {selectedTask.verification_scan_note && (
               <div className="rounded-lg border border-slate-800 bg-[#111827] p-3 text-slate-300">
                 {selectedTask.verification_scan_note}
+              </div>
+            )}
+            {selectedTask.history?.length > 0 && (
+              <div className="rounded-lg border border-slate-800 bg-[#0B1120] p-3">
+                <div className="mb-1.5 font-semibold text-slate-200">Remediation History</div>
+                <ul className="max-h-32 space-y-1 overflow-y-auto text-[11px] text-slate-400">
+                  {selectedTask.history.map((h, i) => (
+                    <li key={i}>
+                      <span className="text-slate-300">{String(h.status).replace(/_/g, ' ')}</span> ({String(h.outcome || '').replace(/_/g, ' ')}) — {h.note}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
             {!isAnalystOrAdmin ? (
