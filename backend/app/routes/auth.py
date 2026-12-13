@@ -1,3 +1,4 @@
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -35,7 +36,7 @@ def _set_auth_cookies(
         value=access_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite="none",
         max_age=settings.access_token_expire_minutes * 60,
         path="/",
     )
@@ -44,7 +45,7 @@ def _set_auth_cookies(
         value=refresh_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="lax",
+        samesite="none",
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/",
     )
@@ -57,7 +58,7 @@ def _clear_auth_cookies(response: Response) -> None:
             key=cookie_name,
             httponly=True,
             secure=settings.cookie_secure,
-            samesite="lax",
+            samesite="none",
             path="/",
         )
 
