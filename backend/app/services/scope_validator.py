@@ -19,6 +19,20 @@ FORBIDDEN_HOSTNAME_SUFFIXES = (
     ".lan",
     ".home",
 )
+DEMO_RESERVED_SUFFIXES = (
+    ".example.com",
+    ".example.org",
+    ".example.net",
+)
+
+
+def is_demo_reserved_domain(host_or_ip: str) -> bool:
+    """Return True if host belongs to reserved RFC 2606 / demo example domains."""
+    clean = normalize_domain_value(host_or_ip or "")
+    return any(
+        clean == suffix.lstrip(".") or clean.endswith(suffix)
+        for suffix in DEMO_RESERVED_SUFFIXES
+    )
 
 
 def is_public_routable_ip(ip_str: str) -> bool:
@@ -69,6 +83,11 @@ def validate_host_or_ip_not_internal(host_or_ip: str) -> list[str]:
     ):
         raise ForbiddenError(
             "Out-of-scope target rejected: internal or localhost hostnames are prohibited."
+        )
+
+    if is_demo_reserved_domain(candidate):
+        raise ForbiddenError(
+            "Demo mode safety guard: reserved example domains cannot be actively scanned or probed."
         )
 
     # Direct IP address check (block CIDR ranges and non-public IPs)
@@ -143,6 +162,13 @@ def validate_discovery_target(
     db: Database, business_id: str, domain_id: str
 ) -> dict[str, Any]:
     """Validate that the domain belongs to the business and is DNS-verified."""
+    biz_doc = db[COLLECTIONS["businesses"]].find_one(
+        {"_id": parse_object_id(business_id, "business")}
+    )
+    if biz_doc and biz_doc.get("is_demo"):
+        raise ForbiddenError(
+            "Demo mode safety guard: passive/active scanner execution is disabled for synthetic demo businesses."
+        )
     domain_oid = parse_object_id(domain_id, "domain")
     domain_doc = db[COLLECTIONS["domains"]].find_one(
         {"_id": domain_oid, "business_id": business_id}
@@ -170,6 +196,13 @@ def validate_active_assessment_target(
     asset_source: str,
 ) -> dict[str, Any]:
     """Enforce strict verified-domain, approved-asset, and public-IP scope checks."""
+    biz_doc = db[COLLECTIONS["businesses"]].find_one(
+        {"_id": parse_object_id(business_id, "business")}
+    )
+    if biz_doc and biz_doc.get("is_demo"):
+        raise ForbiddenError(
+            "Demo mode safety guard: active Nmap/Nuclei scanning is disabled for synthetic demo businesses."
+        )
     verified_docs = get_verified_domains_for_business(db, business_id)
     verified_hostnames = [d["domain_name"] for d in verified_docs]
     if not verified_hostnames:

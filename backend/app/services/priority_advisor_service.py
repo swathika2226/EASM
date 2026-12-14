@@ -745,7 +745,7 @@ def request_remediation_verification(
     if existing is None:
         raise NotFoundError("Remediation task not found.")
 
-    get_accessible_business(db, existing["business_id"], current_user)
+    business = get_accessible_business(db, existing["business_id"], current_user)
     now = utc_now()
 
     verification_scan_id: str | None = None
@@ -754,28 +754,33 @@ def request_remediation_verification(
     )
 
     if payload.trigger_scan:
-        asset_id = str(existing.get("asset_id") or "")
-        asset_source = "inventory"
-        if asset_id:
-            try:
-                asset_oid = parse_object_id(asset_id, "asset")
-                if db[COLLECTIONS["asset_inventory"]].find_one({"_id": asset_oid}) is None:
-                    asset_source = "discovered"
-                scan_doc = scan_service.start_vulnerability_scan(
-                    db,
-                    business_id=existing["business_id"],
-                    asset_id=asset_id,
-                    asset_source=asset_source,
-                    current_user=current_user,
-                )
-                verification_scan_id = scan_doc["id"]
-                verification_scan_note = (
-                    f"Controlled Nuclei verification scan started (scan ID: {verification_scan_id})."
-                )
-            except Exception as exc:
-                verification_scan_note = (
-                    f"Automated verification re-scan could not start: {getattr(exc, 'detail', str(exc))}"
-                )
+        if business.get("is_demo"):
+            verification_scan_note = (
+                "DEMO DATA (Simulated): Active Nuclei verification scanning is disabled for demo businesses."
+            )
+        else:
+            asset_id = str(existing.get("asset_id") or "")
+            asset_source = "inventory"
+            if asset_id:
+                try:
+                    asset_oid = parse_object_id(asset_id, "asset")
+                    if db[COLLECTIONS["asset_inventory"]].find_one({"_id": asset_oid}) is None:
+                        asset_source = "discovered"
+                    scan_doc = scan_service.start_vulnerability_scan(
+                        db,
+                        business_id=existing["business_id"],
+                        asset_id=asset_id,
+                        asset_source=asset_source,
+                        current_user=current_user,
+                    )
+                    verification_scan_id = scan_doc["id"]
+                    verification_scan_note = (
+                        f"Controlled Nuclei verification scan started (scan ID: {verification_scan_id})."
+                    )
+                except Exception as exc:
+                    verification_scan_note = (
+                        f"Automated verification re-scan could not start: {getattr(exc, 'detail', str(exc))}"
+                    )
 
     col.update_one(
         {"_id": task_oid},
@@ -832,7 +837,7 @@ def run_automated_remediation_verification(
     if existing is None:
         raise NotFoundError("Remediation task not found.")
 
-    get_accessible_business(db, existing["business_id"], current_user)
+    business = get_accessible_business(db, existing["business_id"], current_user)
     finding_oid = parse_object_id(existing["finding_id"], "finding")
     finding = serialize_document(
         db[COLLECTIONS["security_findings"]].find_one({"_id": finding_oid})
@@ -847,15 +852,22 @@ def run_automated_remediation_verification(
         if d.get("domain_name")
     ]
     in_scope = bool(
-        asset_name and verified_domains and hostname_within_verified_domains(asset_name, verified_domains)
+        not business.get("is_demo")
+        and asset_name
+        and verified_domains
+        and hostname_within_verified_domains(asset_name, verified_domains)
     )
 
     title_lower = (finding.get("finding_title") or "").lower()
     original_evidence = finding.get("evidence", "")
     now = utc_now()
     outcome = "pending_verification"
-    new_evidence = "Unable to run automated check (requires verified domain scope or analyst review)."
-    check_type = "manual_review"
+    new_evidence = (
+        "DEMO DATA (Simulated): Live external HTTP/TLS/DNS verification probes are disabled for synthetic demo businesses."
+        if business.get("is_demo")
+        else "Unable to run automated check (requires verified domain scope or analyst review)."
+    )
+    check_type = "demo_simulated" if business.get("is_demo") else "manual_review"
 
     if in_scope:
         if any(k in title_lower for k in ("hsts", "csp", "header", "x-frame", "x-content")):

@@ -44,8 +44,9 @@ const SCAN_STATUS_BADGE = {
 
 export default function AssetDiscoveryPage() {
   const navigate = useNavigate();
-  const { businessId, domains, isLoading: workspaceLoading } =
+  const { businessId, businessProfile, domains, isLoading: workspaceLoading } =
     useClientWorkspace();
+  const isDemo = Boolean(businessProfile?.isDemo);
 
   const verifiedDomains = domains.filter(
     (d) => d.verificationStatus === DOMAIN_VERIFICATION_STATUS.VERIFIED
@@ -60,6 +61,11 @@ export default function AssetDiscoveryPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLaunching, setIsLaunching] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    setSelectedDomainId('');
+    setFeedback(null);
+  }, [businessId]);
 
   useEffect(() => {
     if (!selectedDomainId && verifiedDomains.length > 0) {
@@ -290,7 +296,15 @@ export default function AssetDiscoveryPage() {
         </div>
       </Card>
 
-      {toolsStatus && !toolsStatus.amass && (
+      {isDemo && (
+        <AuthAlert
+          type="info"
+          title="DEMO DATA (Simulated Discovery)"
+          message="Live passive/active discovery (Amass) is disabled on synthetic example domains. Displaying stored demonstration discovery records."
+        />
+      )}
+
+      {toolsStatus && !toolsStatus.amass && !isDemo && (
         <AuthAlert
           type="info"
           title="OWASP Amass Binary Unavailable"
@@ -347,6 +361,7 @@ export default function AssetDiscoveryPage() {
               size="lg"
               leftIcon={Play}
               isLoading={isLaunching}
+              disabled={isDemo}
               onClick={handleStartDiscovery}
             >
               Start Passive Discovery

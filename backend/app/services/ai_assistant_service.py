@@ -260,6 +260,7 @@ def _gather_grounded_context(
         "business_profile": {
             "business_name": business.get("business_name"),
             "primary_domain": business.get("primary_domain"),
+            "is_demo": bool(business.get("is_demo")),
             "industry": business.get("industry"),
             "business_size": business.get("business_size"),
             "IT_team_availability": business.get("IT_team_availability"),

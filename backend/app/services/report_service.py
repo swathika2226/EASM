@@ -249,6 +249,23 @@ def _render_pdf_bytes(
     )
 
     story: list[Any] = []
+    if business.get("is_demo"):
+        demo_banner_style = ParagraphStyle(
+            "SentinelDemoBanner",
+            parent=styles["Normal"],
+            fontSize=9,
+            leading=12,
+            textColor=colors.HexColor("#92400E"),
+            backColor=colors.HexColor("#FEF3C7"),
+            borderPadding=6,
+            spaceAfter=10,
+        )
+        story.append(
+            _safe_p(
+                "DEMO DATA — SYNTHETIC SCENARIO: Generated from synthetic demonstration records for evaluation only. Not verified live vulnerabilities.",
+                demo_banner_style,
+            )
+        )
     story.append(_safe_p(title, title_style))
     story.append(
         _safe_p(
@@ -694,8 +711,34 @@ def get_report_pdf_file(
     settings = get_settings()
     storage_dir = settings.reports_storage_dir.resolve()
     file_path = (storage_dir / storage_key).resolve()
-    if storage_dir not in file_path.parents or not file_path.is_file():
-        raise NotFoundError("Report PDF file is no longer available on disk.")
+    if storage_dir not in file_path.parents:
+        raise NotFoundError("Invalid report file reference.")
+
+    if not file_path.is_file():
+        # Regenerate PDF from MongoDB records for seeded demo reports or ephemeral disks
+        business = get_accessible_business(db, meta["business_id"], current_user)
+        dataset = _gather_report_dataset(
+            db,
+            business,
+            current_user,
+            include_remediated=True,
+        )
+        pdf_bytes = _render_pdf_bytes(
+            business=business,
+            report_type=meta.get("report_type", "executive"),
+            title=meta.get("title", "SentinelScope Report"),
+            generated_by_name=meta.get("generated_by_name")
+            or current_user.get("name")
+            or "User",
+            generated_at=meta.get("generated_at") or utc_now(),
+            dataset=dataset,
+        )
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(pdf_bytes)
+        db[COLLECTIONS["reports"]].update_one(
+            {"_id": parse_object_id(report_id, "report")},
+            {"$set": {"file_size_bytes": len(pdf_bytes)}},
+        )
 
     record_audit_log(
         db,

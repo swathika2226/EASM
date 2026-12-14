@@ -95,8 +95,10 @@ export default function ShadowAssetsPage() {
       setItems(Array.isArray(res?.items) ? res.items : []);
       setSummary(res?.summary || null);
       setFeedback({
-        type: 'success',
-        message: 'Completed passive CT, DNS, SSL/TLS, and HTTP header shadow analysis.',
+        type: res?.mode === 'demo_simulated' ? 'info' : 'success',
+        message:
+          res?.notice ||
+          'Completed passive CT, DNS, SSL/TLS, and HTTP header shadow analysis.',
       });
     } catch (err) {
       setFeedback({
@@ -109,6 +111,8 @@ export default function ShadowAssetsPage() {
   };
 
   useEffect(() => {
+    setSelectedAsset(null);
+    setFeedback(null);
     loadShadowAssets();
   }, [loadShadowAssets]);
 

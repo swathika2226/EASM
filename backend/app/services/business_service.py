@@ -84,7 +84,9 @@ def create_business(
         owner_id = str(owner_doc["_id"])
 
     businesses_col = db[COLLECTIONS["businesses"]]
-    if role == "client" and businesses_col.find_one({"owner_id": owner_id}):
+    if role == "client" and businesses_col.find_one(
+        {"owner_id": owner_id, "is_demo": {"$ne": True}}
+    ):
         raise ConflictError("A business profile already exists for your account.")
 
     now = utc_now()

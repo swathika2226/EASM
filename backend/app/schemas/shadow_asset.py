@@ -119,6 +119,8 @@ class ShadowAssetListResponse(BaseModel):
 
     items: list[ShadowAssetResponse]
     summary: ShadowAssetSummary
+    mode: str | None = None
+    notice: str | None = None
 
 
 class ShadowDeepCheckRequest(BaseModel):

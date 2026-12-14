@@ -15,7 +15,13 @@ from app.models.collections import (
 from app.schemas.domain import DomainCreate, DomainUpdate
 from app.services.audit_service import record_audit_log
 from app.services.business_service import build_domain_document
-from app.utils.exceptions import BadRequestError, ConflictError, NotFoundError
+from app.services.scope_validator import is_demo_reserved_domain
+from app.utils.exceptions import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
 
 
 def _lookup_dns_txt_records(hostname: str) -> list[str]:
@@ -218,9 +224,13 @@ def verify_domain_dns_txt(
     if target is None:
         raise NotFoundError("Domain not found.")
 
-    get_accessible_business(
+    business = get_accessible_business(
         db, target["business_id"], current_user, require_owner_or_admin=True
     )
+    if business.get("is_demo") or is_demo_reserved_domain(target["domain_name"]):
+        raise ForbiddenError(
+            "Demo mode safety guard: synthetic example domains cannot bypass or perform live DNS TXT verification."
+        )
 
     expected_token = target["txt_record_value"]
     lookup_hosts = [target["txt_record_name"], target["domain_name"]]
@@ -303,9 +313,13 @@ def delete_domain(
     if target is None:
         raise NotFoundError("Domain not found.")
 
-    get_accessible_business(
+    business = get_accessible_business(
         db, target["business_id"], current_user, require_owner_or_admin=True
     )
+    if business.get("is_demo") or is_demo_reserved_domain(target["domain_name"]):
+        raise ForbiddenError(
+            "Demo mode safety guard: synthetic example domains cannot bypass or perform live DNS TXT verification."
+        )
     if target.get("domain_type") == "primary":
         raise BadRequestError(
             "Primary domain cannot be deleted while it is marked primary."

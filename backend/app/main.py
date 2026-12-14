@@ -17,6 +17,7 @@ from app.routes import (
     business_impact,
     businesses,
     cves,
+    demo,
     discovery,
     domains,
     exposure_monitoring,
@@ -137,6 +138,7 @@ def create_app() -> FastAPI:
     app.include_router(exposure_monitoring.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
     app.include_router(posture_ops.router, prefix="/api")
+    app.include_router(demo.router, prefix="/api")
     app.include_router(admin.router, prefix="/api")
 
     return app

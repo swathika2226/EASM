@@ -53,18 +53,29 @@ export default function BusinessImpactPage() {
       ]);
       setImpact(overviewData);
       setHistory(Array.isArray(historyData) ? historyData : []);
-      if (overviewData?.estimated_daily_revenue != null && !dailyRevenue) {
-        setDailyRevenue(String(overviewData.estimated_daily_revenue));
-      }
-      if (overviewData?.employee_count != null && !employeeCount) {
-        setEmployeeCount(String(overviewData.employee_count));
-      }
-      if (overviewData?.customer_count != null && !customerCount) {
-        setCustomerCount(String(overviewData.customer_count));
-      }
-      if (overviewData?.downtime_tolerance_hours != null && !downtimeTolerance) {
-        setDowntimeTolerance(String(overviewData.downtime_tolerance_hours));
-      }
+      setLatestSimulation(null);
+      setSelectedFindingIds([]);
+      setFeedback(null);
+      setDailyRevenue(
+        overviewData?.estimated_daily_revenue != null
+          ? String(overviewData.estimated_daily_revenue)
+          : ''
+      );
+      setEmployeeCount(
+        overviewData?.employee_count != null
+          ? String(overviewData.employee_count)
+          : ''
+      );
+      setCustomerCount(
+        overviewData?.customer_count != null
+          ? String(overviewData.customer_count)
+          : ''
+      );
+      setDowntimeTolerance(
+        overviewData?.downtime_tolerance_hours != null
+          ? String(overviewData.downtime_tolerance_hours)
+          : ''
+      );
     } catch (err) {
       setFeedback({
         type: 'error',

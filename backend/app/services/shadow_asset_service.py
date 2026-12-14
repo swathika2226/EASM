@@ -621,6 +621,19 @@ def run_deep_shadow_analysis(
     """Run passive CT discovery plus authorized DNS/SSL/HTTP checks on verified scope."""
     business = get_accessible_business(db, business_id, current_user)
     biz_id = business["id"]
+    if business.get("is_demo"):
+        res = list_shadow_assets(
+            db,
+            current_user,
+            business_id=biz_id,
+            include_inventory_assets=False,
+        )
+        res["mode"] = "demo_simulated"
+        res["notice"] = (
+            "DEMO DATA (Simulated): Live CT/DNS/SSL/HTTP network probes are disabled for synthetic demo businesses. "
+            "Displaying stored demo shadow asset intelligence."
+        )
+        return res
     verified_domains = get_verified_domains_for_business(db, biz_id)
     if not verified_domains:
         raise BadRequestError(

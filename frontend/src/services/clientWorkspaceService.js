@@ -74,6 +74,8 @@ function mapBusinessFromApi(apiBusiness) {
   return {
     id: apiBusiness.id,
     ownerId: apiBusiness.owner_id,
+    isDemo: Boolean(apiBusiness.is_demo),
+    demoKey: apiBusiness.demo_key || null,
     businessName: apiBusiness.business_name,
     primaryDomain: apiBusiness.primary_domain,
     industry: apiBusiness.industry,
@@ -86,6 +88,10 @@ function mapBusinessFromApi(apiBusiness) {
     customerDataSensitivity: apiBusiness.customer_data_sensitivity || 'Moderate',
     complianceObligations: apiBusiness.compliance_obligations || [],
     dailyOperatingHours: apiBusiness.daily_operating_hours || 'Business Hours (8x5)',
+    estimatedDailyRevenue: apiBusiness.estimated_daily_revenue ?? null,
+    employeeCount: apiBusiness.employee_count ?? null,
+    customerCount: apiBusiness.customer_count ?? null,
+    downtimeToleranceHours: apiBusiness.downtime_tolerance_hours ?? null,
     createdAt: apiBusiness.created_at,
     updatedAt: apiBusiness.updated_at,
   };
@@ -164,12 +170,20 @@ function mapAssetToApi(businessId, assetInput) {
  * Domain Management (with live DNS TXT verification), and Asset Inventory.
  */
 export const clientWorkspaceService = {
-  async loadWorkspace() {
-    const businesses = await apiClient.get('/businesses');
-    const businessDoc = Array.isArray(businesses) ? businesses[0] : null;
+  async loadWorkspace(preferredBusinessId = null) {
+    const rawBusinesses = await apiClient.get('/businesses');
+    const businesses = Array.isArray(rawBusinesses)
+      ? rawBusinesses.map(mapBusinessFromApi).filter(Boolean)
+      : [];
+    const businessProfile =
+      (preferredBusinessId &&
+        businesses.find((b) => b.id === preferredBusinessId)) ||
+      businesses[0] ||
+      null;
 
-    if (!businessDoc) {
+    if (!businessProfile) {
       return {
+        businesses: [],
         businessId: null,
         businessProfile: null,
         domains: [],
@@ -177,7 +191,6 @@ export const clientWorkspaceService = {
       };
     }
 
-    const businessProfile = mapBusinessFromApi(businessDoc);
     const [domainDocs, assetPage] = await Promise.all([
       apiClient.get(`/domains/business/${businessProfile.id}`),
       apiClient.get(`/assets/business/${businessProfile.id}?page_size=100`),
@@ -190,6 +203,7 @@ export const clientWorkspaceService = {
         : [];
 
     return {
+      businesses,
       businessId: businessProfile.id,
       businessProfile,
       domains: (domainDocs || []).map(mapDomainFromApi),
@@ -199,12 +213,25 @@ export const clientWorkspaceService = {
 
   async saveBusinessProfile(existingBusinessId, profileInput) {
     const payload = mapBusinessToApi(profileInput);
+    let savedId = existingBusinessId;
     if (existingBusinessId) {
       await apiClient.put(`/businesses/${existingBusinessId}`, payload);
     } else {
-      await apiClient.post('/businesses', payload);
+      const created = await apiClient.post('/businesses', payload);
+      savedId = created?.id || null;
     }
-    return this.loadWorkspace();
+    return this.loadWorkspace(savedId);
+  },
+
+  async seedDemoEnvironment() {
+    const res = await apiClient.post('/demo/seed', {});
+    const firstDemoId = res?.businesses?.[0]?.id || null;
+    return this.loadWorkspace(firstDemoId);
+  },
+
+  async clearDemoEnvironment(preferredBusinessId = null) {
+    await apiClient.delete('/demo/seed');
+    return this.loadWorkspace(preferredBusinessId);
   },
 
   async addDomain(businessId, { hostname, isPrimary = false }) {
@@ -219,17 +246,17 @@ export const clientWorkspaceService = {
       domain_type: isPrimary ? 'primary' : 'additional',
       verification_method: 'dns_txt',
     });
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
-  async setPrimaryDomain(domainId) {
+  async setPrimaryDomain(domainId, businessId = null) {
     await apiClient.put(`/domains/${domainId}`, { domain_type: 'primary' });
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
-  async verifyDomainDns(domainId) {
+  async verifyDomainDns(domainId, businessId = null) {
     const result = await apiClient.post(`/domains/${domainId}/verify`);
-    const workspace = await this.loadWorkspace();
+    const workspace = await this.loadWorkspace(businessId);
     return {
       workspace,
       verification: {
@@ -239,9 +266,9 @@ export const clientWorkspaceService = {
     };
   },
 
-  async removeDomain(domainId) {
+  async removeDomain(domainId, businessId = null) {
     await apiClient.delete(`/domains/${domainId}`);
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
   async createAsset(businessId, assetInput) {
@@ -251,10 +278,10 @@ export const clientWorkspaceService = {
       );
     }
     await apiClient.post('/assets', mapAssetToApi(businessId, assetInput));
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
-  async updateAsset(assetId, assetInput) {
+  async updateAsset(assetId, assetInput, businessId = null) {
     await apiClient.put(`/assets/${assetId}`, {
       asset_name: assetInput.value.trim(),
       asset_type: assetInput.type,
@@ -263,12 +290,12 @@ export const clientWorkspaceService = {
       authorization_status: assetInput.ownershipStatus,
       description: (assetInput.description || '').trim(),
     });
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
-  async deleteAsset(assetId) {
+  async deleteAsset(assetId, businessId = null) {
     await apiClient.delete(`/assets/${assetId}`);
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 
   async importAssets(businessId, validRows) {
@@ -280,6 +307,6 @@ export const clientWorkspaceService = {
     for (const row of validRows) {
       await apiClient.post('/assets', mapAssetToApi(businessId, row));
     }
-    return this.loadWorkspace();
+    return this.loadWorkspace(businessId);
   },
 };

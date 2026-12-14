@@ -37,6 +37,7 @@ const IMPORTANCE_BADGE_MAP = {
 export default function AssetInventoryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
+    businessProfile,
     assets,
     isLoading,
     workspaceError,
@@ -170,9 +171,9 @@ export default function AssetInventoryPage() {
     {
       key: 'source',
       header: 'Source',
-      render: () => (
-        <StatusBadge variant="accent" size="sm">
-          Client-Provided
+      render: (src) => (
+        <StatusBadge variant={src === 'demo_synthetic' ? 'medium' : 'accent'} size="sm">
+          {src === 'demo_synthetic' ? 'DEMO DATA' : 'Client-Provided'}
         </StatusBadge>
       ),
     },
@@ -240,8 +241,8 @@ export default function AssetInventoryPage() {
               <StatusBadge variant="accent" size="sm" dot>
                 Client-Provided: {assets.length}
               </StatusBadge>
-              <StatusBadge variant="neutral" size="sm">
-                Discovered Assets: 0 (Discovery Pending)
+              <StatusBadge variant={businessProfile?.isDemo ? 'medium' : 'neutral'} size="sm">
+                {businessProfile?.isDemo ? 'DEMO DATA Workspace' : 'Discovery Managed Separately'}
               </StatusBadge>
             </div>
             <p className="text-sm text-slate-400">

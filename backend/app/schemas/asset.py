@@ -130,7 +130,7 @@ class AssetResponse(BaseModel):
     importance: AssetImportance
     authorization_status: AuthorizationStatus
     description: str = ""
-    source: Literal["client_provided"] = "client_provided"
+    source: Literal["client_provided", "demo_synthetic"] = "client_provided"
     created_at: datetime
     updated_at: datetime
 

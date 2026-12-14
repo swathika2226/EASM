@@ -48,8 +48,9 @@ const SCAN_STATUS_BADGE = {
 
 export default function SecurityAssessmentPage() {
   const navigate = useNavigate();
-  const { businessId, assets, isLoading: workspaceLoading } =
+  const { businessId, businessProfile, assets, isLoading: workspaceLoading } =
     useClientWorkspace();
+  const isDemo = Boolean(businessProfile?.isDemo);
 
   const [approvedDiscovered, setApprovedDiscovered] = useState([]);
   const [selectedTargetKey, setSelectedTargetKey] = useState('');
@@ -83,6 +84,13 @@ export default function SecurityAssessmentPage() {
 
     return [...invTargets, ...discTargets];
   }, [assets, approvedDiscovered]);
+
+  useEffect(() => {
+    setSelectedTargetKey('');
+    setSelectedFinding(null);
+    setCveDetails(null);
+    setFeedback(null);
+  }, [businessId]);
 
   useEffect(() => {
     if (!selectedTargetKey && authorizedTargets.length > 0) {
@@ -394,6 +402,14 @@ export default function SecurityAssessmentPage() {
         </div>
       </Card>
 
+      {isDemo && (
+        <AuthAlert
+          type="info"
+          title="DEMO DATA (Simulated Assessments)"
+          message="Live Nmap and Nuclei execution is disabled for demo businesses. Displaying stored synthetic findings."
+        />
+      )}
+
       {feedback && (
         <AuthAlert type={feedback.type} message={feedback.message} />
       )}
@@ -442,6 +458,7 @@ export default function SecurityAssessmentPage() {
                 variant="secondary"
                 leftIcon={Radar}
                 isLoading={isLaunching}
+                disabled={isDemo}
                 onClick={() => handleLaunchAssessment('service')}
               >
                 Run Service Discovery (Nmap)
@@ -450,6 +467,7 @@ export default function SecurityAssessmentPage() {
                 variant="primary"
                 leftIcon={ShieldAlert}
                 isLoading={isLaunching}
+                disabled={isDemo}
                 onClick={() => handleLaunchAssessment('vulnerability')}
               >
                 Run Safe Checks (Nuclei)

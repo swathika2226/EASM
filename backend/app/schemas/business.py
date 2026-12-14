@@ -145,6 +145,8 @@ class BusinessResponse(BaseModel):
     employee_count: int | None = None
     customer_count: int | None = None
     downtime_tolerance_hours: float | None = None
+    is_demo: bool = False
+    demo_key: str | None = None
     assigned_analyst_ids: list[str] = []
     created_at: datetime
     updated_at: datetime

@@ -155,6 +155,14 @@ export default function ExposureMonitoringPage() {
         </div>
       </Card>
 
+      {businessProfile?.isDemo && (
+        <AuthAlert
+          type="info"
+          title="DEMO DATA (Simulated Monitoring)"
+          message="Recurring monitoring schedules are paused/simulated in Demo Mode because external scanning is disabled on example domains and no background worker runs for demo data."
+        />
+      )}
+
       {feedback && (
         <AuthAlert type={feedback.type} message={feedback.message} />
       )}

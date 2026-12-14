@@ -41,12 +41,14 @@ const DOMAIN_STATUS_BADGE = {
 
 export default function DomainManagementSection() {
   const {
+    businessProfile,
     domains,
     addDomain,
     setPrimaryDomain,
     requestDomainVerification,
     removeDomain,
   } = useClientWorkspace();
+  const isDemo = Boolean(businessProfile?.isDemo);
 
   const [hostnameInput, setHostnameInput] = useState('');
   const [makePrimary, setMakePrimary] = useState(false);
@@ -329,9 +331,10 @@ export default function DomainManagementSection() {
               <Button
                 variant="primary"
                 leftIcon={RefreshCw}
+                disabled={isDemo}
                 onClick={() => handleRequestVerification(selectedDnsDomain.id)}
               >
-                Verify DNS TXT
+                {isDemo ? 'DNS Verification Disabled (Demo)' : 'Verify DNS TXT'}
               </Button>
             </>
           )

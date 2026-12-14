@@ -55,6 +55,10 @@ export default function AiAssistantPage() {
   }, [businessId]);
 
   useEffect(() => {
+    setActiveConvId(null);
+    setMessages([]);
+    setProviderMeta(null);
+    setFeedback(null);
     loadConversations();
   }, [loadConversations]);
 

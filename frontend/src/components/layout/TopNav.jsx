@@ -1,4 +1,5 @@
-import { LogOut, Menu, ShieldCheck } from 'lucide-react';
+import { Building2, FlaskConical, LogOut, Menu, ShieldCheck } from 'lucide-react';
+import { useOptionalClientWorkspace } from '../../context/ClientWorkspaceContext';
 import Button from '../ui/Button';
 import StatusBadge from '../ui/StatusBadge';
 
@@ -15,6 +16,10 @@ export default function TopNav({
   user,
   onLogout,
 }) {
+  const clientWorkspace = useOptionalClientWorkspace();
+  const businesses = clientWorkspace?.businesses || [];
+  const demoCount = businesses.filter((b) => b.isDemo).length;
+
   return (
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-800 bg-[#111827]/95 px-4 sm:px-6 lg:px-8">
       <div className="flex min-w-0 items-center gap-3">
@@ -48,6 +53,55 @@ export default function TopNav({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+        {clientWorkspace && (businesses.length > 1 || demoCount > 0) && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#172033] px-2.5 py-1">
+            <Building2 className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+            <select
+              aria-label="Select business workspace"
+              value={clientWorkspace.businessId || ''}
+              onChange={(e) => clientWorkspace.selectBusiness(e.target.value)}
+              className="max-w-52 cursor-pointer bg-transparent text-xs font-medium text-slate-100 outline-none"
+            >
+              {businesses.map((biz) => (
+                <option
+                  key={biz.id}
+                  value={biz.id}
+                  className="bg-[#111827] text-slate-100"
+                >
+                  {biz.businessName} · {biz.primaryDomain}
+                  {biz.isDemo ? ' [DEMO]' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {clientWorkspace && (
+          <div className="hidden items-center gap-1.5 sm:flex">
+            {demoCount < 5 && (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={FlaskConical}
+                isLoading={clientWorkspace.isDemoActionLoading}
+                onClick={() => clientWorkspace.seedDemoEnvironment()}
+              >
+                Load Demo Mode
+              </Button>
+            )}
+            {demoCount > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={clientWorkspace.isDemoActionLoading}
+                onClick={() => clientWorkspace.clearDemoEnvironment()}
+              >
+                Clear Demo
+              </Button>
+            )}
+          </div>
+        )}
+
         {roleLabel && (
           <StatusBadge
             variant={roleBadgeVariant}

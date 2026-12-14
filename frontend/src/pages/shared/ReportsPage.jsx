@@ -11,6 +11,7 @@ import {
   StatusBadge,
   Table,
 } from '../../components/ui';
+import { useOptionalClientWorkspace } from '../../context/ClientWorkspaceContext';
 import { apiClient } from '../../services/apiClient';
 import { intelligenceService } from '../../services/intelligenceService';
 
@@ -22,8 +23,11 @@ const REPORT_TYPES = [
 ];
 
 export default function ReportsPage() {
+  const clientWorkspace = useOptionalClientWorkspace();
+  const workspaceBusinessId = clientWorkspace?.businessId || '';
+
   const [businesses, setBusinesses] = useState([]);
-  const [selectedBusinessId, setSelectedBusinessId] = useState('');
+  const [selectedBusinessId, setSelectedBusinessId] = useState(workspaceBusinessId);
   const [reportType, setReportType] = useState('executive');
   const [customTitle, setCustomTitle] = useState('');
   const [reports, setReports] = useState([]);
@@ -33,17 +37,25 @@ export default function ReportsPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [downloadingId, setDownloadingId] = useState('');
 
+  useEffect(() => {
+    if (workspaceBusinessId) {
+      setSelectedBusinessId(workspaceBusinessId);
+      setFeedback(null);
+    }
+  }, [workspaceBusinessId]);
+
   const loadBusinessesAndReports = useCallback(async () => {
     setIsLoading(true);
     try {
+      const targetBizId = workspaceBusinessId || selectedBusinessId || '';
       const [bizList, reportList] = await Promise.all([
         apiClient.get('/businesses'),
-        intelligenceService.listReports(),
+        intelligenceService.listReports(targetBizId || undefined),
       ]);
       const normalizedBiz = Array.isArray(bizList) ? bizList : [];
       setBusinesses(normalizedBiz);
-      if (normalizedBiz.length > 0) {
-        setSelectedBusinessId((prev) => prev || normalizedBiz[0].id);
+      if (normalizedBiz.length > 0 && !targetBizId) {
+        setSelectedBusinessId(normalizedBiz[0].id);
       }
       setReports(Array.isArray(reportList) ? reportList : []);
     } catch (err) {
@@ -54,7 +66,7 @@ export default function ReportsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [workspaceBusinessId, selectedBusinessId]);
 
   useEffect(() => {
     loadBusinessesAndReports();
@@ -88,7 +100,7 @@ export default function ReportsPage() {
         message: `Generated PDF report "${created.title}" (${Math.max(1, Math.round(created.file_size_bytes / 1024))} KB).`,
       });
       setCustomTitle('');
-      const refreshed = await intelligenceService.listReports();
+      const refreshed = await intelligenceService.listReports(selectedBusinessId || undefined);
       setReports(Array.isArray(refreshed) ? refreshed : []);
     } catch (err) {
       setFeedback({

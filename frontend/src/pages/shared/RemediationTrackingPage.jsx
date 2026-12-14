@@ -20,6 +20,7 @@ import {
   TextareaField,
 } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { useOptionalClientWorkspace } from '../../context/ClientWorkspaceContext';
 import { intelligenceService } from '../../services/intelligenceService';
 
 const STATUS_BADGE = {
@@ -33,6 +34,8 @@ const STATUS_BADGE = {
 
 export default function RemediationTrackingPage() {
   const { user } = useAuth();
+  const clientWorkspace = useOptionalClientWorkspace();
+  const activeBusinessId = clientWorkspace?.businessId || null;
   const isAnalystOrAdmin = user?.role === 'analyst' || user?.role === 'admin';
 
   const [tasks, setTasks] = useState([]);
@@ -50,6 +53,7 @@ export default function RemediationTrackingPage() {
     setIsLoading(true);
     try {
       const list = await intelligenceService.listRemediationTasks({
+        businessId: activeBusinessId || undefined,
         status: statusFilter || undefined,
       });
       setTasks(Array.isArray(list) ? list : []);
@@ -61,9 +65,11 @@ export default function RemediationTrackingPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [statusFilter]);
+  }, [activeBusinessId, statusFilter]);
 
   useEffect(() => {
+    setSelectedTask(null);
+    setFeedback(null);
     loadTasks();
   }, [loadTasks]);
 

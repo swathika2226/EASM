@@ -58,41 +58,136 @@ export function computeProfileCompletion(profile) {
  * Provides Client-scoped Business Profile, Domain Management, and Asset Inventory
  * backed by SentinelScope FastAPI endpoints.
  */
+function getStoredBusinessId(userId) {
+  if (!userId || typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(`sentinelscope_active_biz_${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredBusinessId(userId, businessId) {
+  if (!userId || typeof window === 'undefined') return;
+  try {
+    const key = `sentinelscope_active_biz_${userId}`;
+    if (businessId) {
+      window.localStorage.setItem(key, businessId);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function ClientWorkspaceProvider({ children }) {
   const { user, role } = useAuth();
   const [workspace, setWorkspace] = useState({
+    businesses: [],
     businessId: null,
     businessProfile: null,
     domains: [],
     assets: [],
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [isDemoActionLoading, setIsDemoActionLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
 
   const isClient = role === ROLES.CLIENT && Boolean(user);
 
-  const refreshWorkspace = useCallback(async () => {
-    if (!isClient) {
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    setWorkspaceError('');
-    try {
-      const loaded = await clientWorkspaceService.loadWorkspace();
-      setWorkspace(loaded);
-    } catch (err) {
-      setWorkspaceError(
-        err.message || 'Unable to load workspace data from backend API.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isClient]);
+  const refreshWorkspace = useCallback(
+    async (explicitBusinessId = null) => {
+      if (!isClient) {
+        setIsLoading(false);
+        return;
+      }
+      setIsLoading(true);
+      setWorkspaceError('');
+      try {
+        const preferredId =
+          explicitBusinessId ||
+          workspace.businessId ||
+          getStoredBusinessId(user?.id);
+        const loaded = await clientWorkspaceService.loadWorkspace(preferredId);
+        setWorkspace(loaded);
+        setStoredBusinessId(user?.id, loaded.businessId);
+      } catch (err) {
+        setWorkspaceError(
+          err.message || 'Unable to load workspace data from backend API.'
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [isClient, user?.id, workspace.businessId]
+  );
 
   useEffect(() => {
-    refreshWorkspace();
-  }, [refreshWorkspace]);
+    refreshWorkspace(getStoredBusinessId(user?.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isClient, user?.id]);
+
+  const selectBusiness = useCallback(
+    async (nextBusinessId) => {
+      if (!isClient || !nextBusinessId) return null;
+      setStoredBusinessId(user?.id, nextBusinessId);
+      setIsLoading(true);
+      setWorkspaceError('');
+      try {
+        const loaded = await clientWorkspaceService.loadWorkspace(nextBusinessId);
+        setWorkspace(loaded);
+        setStoredBusinessId(user?.id, loaded.businessId);
+        return loaded;
+      } catch (err) {
+        setWorkspaceError(
+          err.message || 'Unable to switch selected business workspace.'
+        );
+        return null;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [isClient, user?.id]
+  );
+
+  const seedDemoEnvironment = useCallback(async () => {
+    if (!isClient) return null;
+    setIsDemoActionLoading(true);
+    setWorkspaceError('');
+    try {
+      const loaded = await clientWorkspaceService.seedDemoEnvironment();
+      setWorkspace(loaded);
+      setStoredBusinessId(user?.id, loaded.businessId);
+      return loaded;
+    } catch (err) {
+      setWorkspaceError(
+        err.message || 'Unable to initialize 5-business demo environment.'
+      );
+      return null;
+    } finally {
+      setIsDemoActionLoading(false);
+    }
+  }, [isClient, user?.id]);
+
+  const clearDemoEnvironment = useCallback(async () => {
+    if (!isClient) return null;
+    setIsDemoActionLoading(true);
+    setWorkspaceError('');
+    try {
+      const loaded = await clientWorkspaceService.clearDemoEnvironment();
+      setWorkspace(loaded);
+      setStoredBusinessId(user?.id, loaded.businessId);
+      return loaded;
+    } catch (err) {
+      setWorkspaceError(
+        err.message || 'Unable to clear demo businesses.'
+      );
+      return null;
+    } finally {
+      setIsDemoActionLoading(false);
+    }
+  }, [isClient, user?.id]);
 
   const saveBusinessProfile = useCallback(
     async (profileInput) => {
@@ -101,10 +196,11 @@ export function ClientWorkspaceProvider({ children }) {
         profileInput
       );
       setWorkspace(updated);
+      setStoredBusinessId(user?.id, updated.businessId);
       setWorkspaceError('');
       return updated;
     },
-    [workspace.businessId]
+    [workspace.businessId, user?.id]
   );
 
   const addDomain = useCallback(
@@ -120,27 +216,45 @@ export function ClientWorkspaceProvider({ children }) {
     [workspace.businessId]
   );
 
-  const setPrimaryDomain = useCallback(async (domainId) => {
-    const updated = await clientWorkspaceService.setPrimaryDomain(domainId);
-    setWorkspace(updated);
-    setWorkspaceError('');
-    return updated;
-  }, []);
+  const setPrimaryDomain = useCallback(
+    async (domainId) => {
+      const updated = await clientWorkspaceService.setPrimaryDomain(
+        domainId,
+        workspace.businessId
+      );
+      setWorkspace(updated);
+      setWorkspaceError('');
+      return updated;
+    },
+    [workspace.businessId]
+  );
 
-  const requestDomainVerification = useCallback(async (domainId) => {
-    const { workspace: updated, verification } =
-      await clientWorkspaceService.verifyDomainDns(domainId);
-    setWorkspace(updated);
-    setWorkspaceError('');
-    return verification;
-  }, []);
+  const requestDomainVerification = useCallback(
+    async (domainId) => {
+      const { workspace: updated, verification } =
+        await clientWorkspaceService.verifyDomainDns(
+          domainId,
+          workspace.businessId
+        );
+      setWorkspace(updated);
+      setWorkspaceError('');
+      return verification;
+    },
+    [workspace.businessId]
+  );
 
-  const removeDomain = useCallback(async (domainId) => {
-    const updated = await clientWorkspaceService.removeDomain(domainId);
-    setWorkspace(updated);
-    setWorkspaceError('');
-    return updated;
-  }, []);
+  const removeDomain = useCallback(
+    async (domainId) => {
+      const updated = await clientWorkspaceService.removeDomain(
+        domainId,
+        workspace.businessId
+      );
+      setWorkspace(updated);
+      setWorkspaceError('');
+      return updated;
+    },
+    [workspace.businessId]
+  );
 
   const createAsset = useCallback(
     async (assetInput) => {
@@ -155,22 +269,32 @@ export function ClientWorkspaceProvider({ children }) {
     [workspace.businessId]
   );
 
-  const updateAsset = useCallback(async (assetId, assetInput) => {
-    const updated = await clientWorkspaceService.updateAsset(
-      assetId,
-      assetInput
-    );
-    setWorkspace(updated);
-    setWorkspaceError('');
-    return updated;
-  }, []);
+  const updateAsset = useCallback(
+    async (assetId, assetInput) => {
+      const updated = await clientWorkspaceService.updateAsset(
+        assetId,
+        assetInput,
+        workspace.businessId
+      );
+      setWorkspace(updated);
+      setWorkspaceError('');
+      return updated;
+    },
+    [workspace.businessId]
+  );
 
-  const deleteAsset = useCallback(async (assetId) => {
-    const updated = await clientWorkspaceService.deleteAsset(assetId);
-    setWorkspace(updated);
-    setWorkspaceError('');
-    return updated;
-  }, []);
+  const deleteAsset = useCallback(
+    async (assetId) => {
+      const updated = await clientWorkspaceService.deleteAsset(
+        assetId,
+        workspace.businessId
+      );
+      setWorkspace(updated);
+      setWorkspaceError('');
+      return updated;
+    },
+    [workspace.businessId]
+  );
 
   const importAssets = useCallback(
     async (validRows) => {
@@ -192,14 +316,20 @@ export function ClientWorkspaceProvider({ children }) {
 
   const value = useMemo(
     () => ({
+      businesses: workspace.businesses || [],
       businessId: workspace.businessId,
       businessProfile: workspace.businessProfile,
       domains: workspace.domains,
       assets: workspace.assets,
+      isDemoMode: Boolean(workspace.businessProfile?.isDemo),
       profileCompletion,
       isLoading,
+      isDemoActionLoading,
       workspaceError,
       refreshWorkspace,
+      selectBusiness,
+      seedDemoEnvironment,
+      clearDemoEnvironment,
       saveBusinessProfile,
       addDomain,
       setPrimaryDomain,
@@ -214,8 +344,12 @@ export function ClientWorkspaceProvider({ children }) {
       workspace,
       profileCompletion,
       isLoading,
+      isDemoActionLoading,
       workspaceError,
       refreshWorkspace,
+      selectBusiness,
+      seedDemoEnvironment,
+      clearDemoEnvironment,
       saveBusinessProfile,
       addDomain,
       setPrimaryDomain,
@@ -233,6 +367,10 @@ export function ClientWorkspaceProvider({ children }) {
       {children}
     </ClientWorkspaceContext.Provider>
   );
+}
+
+export function useOptionalClientWorkspace() {
+  return useContext(ClientWorkspaceContext);
 }
 
 export function useClientWorkspace() {
