@@ -27,16 +27,22 @@ from app.utils.exceptions import UnauthorizedError
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _cookie_samesite(cookie_secure: bool) -> str:
+    """Use SameSite=None only with Secure=True (HTTPS); otherwise SameSite=Lax for localhost HTTP."""
+    return "none" if cookie_secure else "lax"
+
+
 def _set_auth_cookies(
     response: Response, access_token: str, refresh_token: str
 ) -> None:
     settings = get_settings()
+    samesite = _cookie_samesite(settings.cookie_secure)
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
         value=access_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="none",
+        samesite=samesite,
         max_age=settings.access_token_expire_minutes * 60,
         path="/",
     )
@@ -45,7 +51,7 @@ def _set_auth_cookies(
         value=refresh_token,
         httponly=True,
         secure=settings.cookie_secure,
-        samesite="none",
+        samesite=samesite,
         max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
         path="/",
     )
@@ -53,12 +59,13 @@ def _set_auth_cookies(
 
 def _clear_auth_cookies(response: Response) -> None:
     settings = get_settings()
+    samesite = _cookie_samesite(settings.cookie_secure)
     for cookie_name in (ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME):
         response.delete_cookie(
             key=cookie_name,
             httponly=True,
             secure=settings.cookie_secure,
-            samesite="none",
+            samesite=samesite,
             path="/",
         )
 
@@ -70,14 +77,16 @@ def _clear_auth_cookies(response: Response) -> None:
 )
 def register_endpoint(
     payload: RegisterRequest,
+    response: Response,
     db: Database = Depends(get_database),
 ) -> dict[str, Any]:
-    """Register a new Client user account (requires explicit login afterward)."""
-    user, _, _ = auth_service.register_client(db, payload)
+    """Register a new Client user account and issue HttpOnly JWT session cookies."""
+    user, access_token, refresh_token = auth_service.register_client(db, payload)
+    _set_auth_cookies(response, access_token, refresh_token)
     return {
         "user": user,
         "token_type": "bearer",
-        "message": "Client account registered successfully. Please sign in to continue.",
+        "message": "Client account registered and signed in successfully.",
     }
 
 

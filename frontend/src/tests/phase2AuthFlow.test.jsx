@@ -99,14 +99,10 @@ describe('SentinelScope Authentication & Role-Based Access UI (Backend Connected
       screen.getByRole('button', { name: /create client account/i })
     );
 
-    expect(await screen.findByText(/^account registered$/i)).toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole('button', { name: /proceed to sign in/i })
-    );
-    expect(await screen.findByLabelText(/work email/i)).toHaveValue(
-      'samira@northstar.io'
-    );
+    expect(
+      await screen.findByRole('heading', { name: /welcome to sentinelscope/i })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/client/dashboard');
   });
 
   it('authenticates Admin via backend login, redirects to Admin Dashboard, and loads Admin nav', async () => {

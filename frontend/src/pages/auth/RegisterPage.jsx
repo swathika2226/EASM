@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Building2, Lock, Mail, User } from 'lucide-react';
 import { AuthAlert, AuthLayout, FormField } from '../../components/auth';
 import { Button } from '../../components/ui';
-import { authService } from '../../services/authService';
+import { getDashboardPathForRole } from '../../constants/navigation';
+import { useAuth } from '../../context/AuthContext';
 import {
   validateEmail,
   validateRequired,
@@ -12,6 +13,7 @@ import {
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const { register } = useAuth();
 
   const [formData, setFormData] = useState({
     fullName: '',
@@ -63,7 +65,7 @@ export default function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      const result = await authService.registerClient({
+      const result = await register({
         fullName: formData.fullName,
         organizationName: formData.organizationName,
         email: formData.email,
@@ -76,6 +78,9 @@ export default function RegisterPage() {
         password: '',
         confirmPassword: '',
       }));
+      navigate(getDashboardPathForRole(result?.user?.role || 'client'), {
+        replace: true,
+      });
     } catch (err) {
       setFormError(err.message || 'Unable to complete client registration.');
     } finally {

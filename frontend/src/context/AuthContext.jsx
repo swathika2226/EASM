@@ -52,6 +52,14 @@ export function AuthProvider({ children }) {
     return session;
   }, []);
 
+  const register = useCallback(async (registrationInput) => {
+    const result = await authService.registerClient(registrationInput);
+    if (result?.user) {
+      setUser(result.user);
+    }
+    return result;
+  }, []);
+
   const logout = useCallback(async () => {
     await authService.logout();
     setUser(null);
@@ -64,9 +72,10 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user),
       isInitializing,
       login,
+      register,
       logout,
     }),
-    [user, isInitializing, login, logout]
+    [user, isInitializing, login, register, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

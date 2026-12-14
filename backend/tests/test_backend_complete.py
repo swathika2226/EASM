@@ -115,6 +115,16 @@ def test_auth_lifecycle_refresh_logout_and_role_escalation_prevention(
     )
     assert reg.status_code == 201
     assert reg.json()["user"]["role"] == "client"
+    assert ACCESS_COOKIE_NAME in reg.cookies
+    assert REFRESH_COOKIE_NAME in reg.cookies
+    reg_cookies_header = ";".join(reg.headers.get_list("set-cookie")).lower()
+    assert "samesite=lax" in reg_cookies_header
+    assert tc.get("/api/auth/me").status_code == 200
+
+    from app.routes.auth import _cookie_samesite
+
+    assert _cookie_samesite(False) == "lax"
+    assert _cookie_samesite(True) == "none"
 
     # Duplicate email fails with 409
     dup = tc.post(

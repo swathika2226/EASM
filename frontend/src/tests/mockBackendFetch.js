@@ -116,10 +116,11 @@ export function installBackendFetchMock({
         created_at: new Date().toISOString(),
       };
       usersByEmail.set(email, createdUser);
+      currentUser = createdUser;
       return createJsonResponse(201, {
         user: createdUser,
         token_type: 'bearer',
-        message: 'Client account registered successfully. Please sign in to continue.',
+        message: 'Client account registered and signed in successfully.',
       });
     }
 
