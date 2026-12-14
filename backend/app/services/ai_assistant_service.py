@@ -2,6 +2,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 import json
 import threading
+import time
 from typing import Any
 
 from fastapi import status
@@ -60,10 +61,34 @@ def _enforce_rate_limit(user_id: str, limit_per_minute: int) -> None:
         bucket.append(now)
 
 
+_SEV_ORDER = {"Critical": 5, "High": 4, "Medium": 3, "Low": 2, "Informational": 1}
+_IMP_ORDER = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
+GROQ_FALLBACK_MODELS = (
+    "qwen/qwen3.8-27b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+)
+
+
+def _compact_ports(services: Any) -> list[int]:
+    ports: list[int] = []
+    for svc in services or []:
+        if isinstance(svc, dict) and svc.get("port"):
+            try:
+                p = int(svc["port"])
+            except (TypeError, ValueError):
+                continue
+            if p not in ports:
+                ports.append(p)
+    return sorted(ports)[:12]
+
+
 def _gather_grounded_context(
     db: Database, business: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, int], list[str], list[str]]:
-    """Query ONLY authorized MongoDB records for this specific business."""
+    """Query ONLY authorized MongoDB records and summarize concisely to fit LLM context limits."""
     biz_id = business["id"]
 
     domains = [
@@ -72,48 +97,50 @@ def _gather_grounded_context(
             "verification_status": d.get("verification_status"),
             "domain_type": d.get("domain_type"),
         }
-        for d in db[COLLECTIONS["domains"]].find({"business_id": biz_id}).limit(30)
+        for d in db[COLLECTIONS["domains"]].find({"business_id": biz_id}).limit(25)
     ]
 
+    raw_assets = list(
+        db[COLLECTIONS["asset_inventory"]].find({"business_id": biz_id}).limit(80)
+    )
+    raw_assets.sort(
+        key=lambda a: _IMP_ORDER.get(a.get("importance", "Low"), 0),
+        reverse=True,
+    )
     assets = [
         {
             "id": str(a["_id"]),
             "asset_name": a.get("asset_name"),
             "asset_type": a.get("asset_type"),
             "importance": a.get("importance"),
-            "purpose": a.get("purpose"),
+            "purpose": (a.get("purpose") or "")[:80],
             "authorization_status": a.get("authorization_status"),
+            "exposed_ports": _compact_ports(a.get("exposed_services")),
         }
-        for a in db[COLLECTIONS["asset_inventory"]]
-        .find({"business_id": biz_id})
-        .limit(40)
+        for a in raw_assets[:25]
     ]
 
+    raw_shadows = list(
+        db[COLLECTIONS["discovered_assets"]]
+        .find({"business_id": biz_id, "in_asset_inventory": False})
+        .limit(60)
+    )
     shadow_assets = [
         {
             "hostname": s.get("discovered_hostname"),
             "parent_domain": s.get("parent_domain"),
+            "classification": s.get("asset_classification"),
             "review_status": s.get("review_status"),
-            "authorization_status": s.get("authorization_status"),
-            "exposed_services": s.get("exposed_services", []),
+            "risk_level": s.get("risk_indicator"),
+            "confidence_score": s.get("confidence_score"),
+            "exposed_ports": _compact_ports(s.get("exposed_services")),
+            "ssl_status": (s.get("ssl_info") or {}).get("status"),
         }
-        for s in db[COLLECTIONS["discovered_assets"]]
-        .find({"business_id": biz_id, "in_asset_inventory": False})
-        .limit(30)
+        for s in raw_shadows[:20]
     ]
 
-    findings = [
-        {
-            "id": str(f["_id"]),
-            "title": f.get("finding_title"),
-            "severity": f.get("severity"),
-            "cve_id": f.get("cve_id"),
-            "affected_service": f.get("affected_service"),
-            "validation_status": f.get("validation_status"),
-            "remediation_recommendation": f.get("remediation_recommendation"),
-            "asset_id": str(f.get("asset_id") or ""),
-        }
-        for f in db[COLLECTIONS["security_findings"]]
+    raw_findings = list(
+        db[COLLECTIONS["security_findings"]]
         .find(
             {
                 "business_id": biz_id,
@@ -121,7 +148,40 @@ def _gather_grounded_context(
             }
         )
         .sort("last_detected_date", -1)
-        .limit(40)
+        .limit(80)
+    )
+    raw_findings.sort(
+        key=lambda f: (
+            0 if f.get("validation_status") != "remediated" else 1,
+            -_SEV_ORDER.get(f.get("severity", "Informational"), 0),
+        )
+    )
+    severity_counts: dict[str, int] = {}
+    open_count = 0
+    for f in raw_findings:
+        sev = f.get("severity", "Informational")
+        if f.get("validation_status") != "remediated":
+            open_count += 1
+            severity_counts[sev] = severity_counts.get(sev, 0) + 1
+
+    asset_name_lookup = {str(a["_id"]): a.get("asset_name") for a in raw_assets}
+    for s in raw_shadows:
+        asset_name_lookup[str(s["_id"])] = s.get("discovered_hostname")
+
+    findings = [
+        {
+            "id": str(f["_id"]),
+            "title": f.get("finding_title"),
+            "severity": f.get("severity"),
+            "cvss_score": f.get("cvss_score"),
+            "known_exploited": bool(f.get("known_exploited")),
+            "cve_id": f.get("cve_id"),
+            "affected_service": f.get("affected_service"),
+            "asset_name": asset_name_lookup.get(str(f.get("asset_id") or "")),
+            "validation_status": f.get("validation_status"),
+            "remediation": (f.get("remediation_recommendation") or "")[:180],
+        }
+        for f in raw_findings[:20]
     ]
 
     remediation_tasks = [
@@ -135,16 +195,14 @@ def _gather_grounded_context(
         }
         for t in db[COLLECTIONS["remediation_tasks"]]
         .find({"business_id": biz_id})
-        .limit(30)
+        .limit(20)
     ]
 
     recent_scans = [
         {
-            "id": str(sc["_id"]),
             "scan_type": sc.get("scan_type"),
             "status": sc.get("status"),
             "target": sc.get("target"),
-            "summary": sc.get("summary") or {},
             "completed_at": (
                 sc["completion_time"].isoformat()
                 if hasattr(sc.get("completion_time"), "isoformat")
@@ -158,7 +216,7 @@ def _gather_grounded_context(
         for sc in db[COLLECTIONS["scans"]]
         .find({"business_id": biz_id})
         .sort("created_at", -1)
-        .limit(10)
+        .limit(5)
     ]
 
     latest_posture = db[COLLECTIONS["security_posture_history"]].find_one(
@@ -174,31 +232,29 @@ def _gather_grounded_context(
         {
             "title": r.get("title"),
             "report_type": r.get("report_type"),
-            "summary_metrics": r.get("summary_metrics") or {},
         }
         for r in db[COLLECTIONS["reports"]]
         .find({"business_id": biz_id})
         .sort("generated_at", -1)
-        .limit(5)
+        .limit(3)
     ]
 
     cve_ids = list({f.get("cve_id") for f in findings if f.get("cve_id")})
     cve_intel = []
-    if cve_ids:
-        for cid in cve_ids[:10]:
-            cached = db[COLLECTIONS["cve_cache"]].find_one(
-                {"cache_key": f"cve:{str(cid).upper()}"}
+    for cid in cve_ids[:8]:
+        cached = db[COLLECTIONS["cve_cache"]].find_one(
+            {"cache_key": f"cve:{str(cid).upper()}"}
+        )
+        if cached and isinstance(cached.get("payload"), dict):
+            p = cached["payload"]
+            cve_intel.append(
+                {
+                    "cve_id": p.get("cve_id"),
+                    "cvss_score": p.get("cvss_score"),
+                    "severity": p.get("severity"),
+                    "description": (p.get("description") or "")[:180],
+                }
             )
-            if cached and isinstance(cached.get("payload"), dict):
-                p = cached["payload"]
-                cve_intel.append(
-                    {
-                        "cve_id": p.get("cve_id"),
-                        "cvss_score": p.get("cvss_score"),
-                        "severity": p.get("severity"),
-                        "description": (p.get("description") or "")[:300],
-                    }
-                )
 
     evidence_payload = {
         "business_profile": {
@@ -213,6 +269,14 @@ def _gather_grounded_context(
             ),
             "compliance_obligations": business.get("compliance_obligations", []),
             "important_services": business.get("important_services", []),
+        },
+        "evidence_counts": {
+            "domains_total": len(domains),
+            "approved_assets_total": len(raw_assets),
+            "shadow_assets_total": len(raw_shadows),
+            "open_findings_total": open_count,
+            "open_severity_breakdown": severity_counts,
+            "remediation_tasks_total": len(remediation_tasks),
         },
         "domains": domains,
         "approved_assets": assets,
@@ -250,28 +314,69 @@ def _gather_grounded_context(
     }
     summary = {
         "domains": len(domains),
-        "approved_assets": len(assets),
-        "shadow_assets": len(shadow_assets),
-        "findings": len(findings),
+        "approved_assets": len(raw_assets),
+        "shadow_assets": len(raw_shadows),
+        "findings": len(raw_findings),
         "remediation_tasks": len(remediation_tasks),
     }
-    known_finding_ids = [f["id"] for f in findings]
-    known_asset_names = [a["asset_name"] for a in assets if a.get("asset_name")] + [
-        s["hostname"] for s in shadow_assets if s.get("hostname")
-    ]
+    known_finding_ids = [str(f["_id"]) for f in raw_findings]
+    known_asset_names = list(
+        dict.fromkeys(
+            [a["asset_name"] for a in raw_assets if a.get("asset_name")]
+            + [s["discovered_hostname"] for s in raw_shadows if s.get("discovered_hostname")]
+        )
+    )
     return evidence_payload, summary, known_finding_ids, known_asset_names
 
 
+def _compact_evidence_payload(evidence_payload: dict[str, Any]) -> dict[str, Any]:
+    """Produce a smaller evidence snapshot for retries if upstream rejects large context."""
+    return {
+        "business_profile": evidence_payload.get("business_profile"),
+        "evidence_counts": evidence_payload.get("evidence_counts"),
+        "domains": (evidence_payload.get("domains") or [])[:10],
+        "approved_assets": [
+            {"asset_name": a.get("asset_name"), "importance": a.get("importance")}
+            for a in (evidence_payload.get("approved_assets") or [])[:10]
+        ],
+        "shadow_assets": [
+            {
+                "hostname": s.get("hostname"),
+                "classification": s.get("classification"),
+                "risk_level": s.get("risk_level"),
+            }
+            for s in (evidence_payload.get("shadow_assets") or [])[:10]
+        ],
+        "security_findings": [
+            {
+                "id": f.get("id"),
+                "title": f.get("title"),
+                "severity": f.get("severity"),
+                "cve_id": f.get("cve_id"),
+                "asset_name": f.get("asset_name"),
+                "validation_status": f.get("validation_status"),
+            }
+            for f in (evidence_payload.get("security_findings") or [])[:10]
+        ],
+        "latest_posture_snapshot": evidence_payload.get("latest_posture_snapshot"),
+        "security_maturity": evidence_payload.get("security_maturity"),
+    }
+
+
 def _build_system_prompt(evidence_payload: dict[str, Any]) -> str:
-    serialized_evidence = json.dumps(evidence_payload, default=str)
+    serialized_evidence = json.dumps(
+        evidence_payload, default=str, separators=(",", ":")
+    )
     return (
-        "You are SentinelScope AI Security Assistant, helping a small business understand and remediate its verified external attack surface.\n"
-        "STRICT EVIDENCE GROUNDING RULES:\n"
-        "1. Answer ONLY using facts, counts, assets, domains, shadow assets, security findings, CVEs, and remediation tasks present in the VERIFIED_EVIDENCE JSON below.\n"
-        "2. NEVER invent vulnerabilities, CVEs, open ports, assets, scan results, or financial dollar loss figures.\n"
-        "3. If a category (e.g., security_findings or shadow_assets) is empty in VERIFIED_EVIDENCE, clearly state that no records exist in SentinelScope yet rather than assuming risks.\n"
-        "4. Explain technical risks in plain, small-business language suited to the organization's IT_team_availability, and cite exact finding titles or asset hostnames from the evidence.\n"
-        "5. Never ask for or output secrets, passwords, API keys, or tokens.\n\n"
+        "You are SentinelScope AI Security Assistant, an intelligent cybersecurity advisor for small businesses.\n"
+        "You support BOTH (A) project-specific questions about the selected business's external attack surface and "
+        "(B) open-ended general cybersecurity questions.\n"
+        "RULES:\n"
+        "1. For project-specific questions (assets, domains, shadow assets, vulnerabilities/findings, CVEs, scans, posture score, remediation, reports), answer STRICTLY from VERIFIED_EVIDENCE below. Cite exact finding titles, asset hostnames, or CVE IDs from VERIFIED_EVIDENCE. If a record category is empty or missing, state clearly that no records exist in MongoDB yet—NEVER invent findings, CVEs, ports, assets, or guaranteed financial loss numbers.\n"
+        "2. For general cybersecurity questions (concepts, terminology, defensive best practices, how attacks or email authentication work), answer accurately in clear, beginner-friendly language using cybersecurity knowledge, and add a brief line linking it to VERIFIED_EVIDENCE (or noting that no related findings are logged for this business).\n"
+        "3. Clearly distinguish Verified Findings/Records in SentinelScope from General Security Guidance (or self-reported Maturity questionnaire data).\n"
+        "4. Use conversation history to handle follow-up questions naturally and give practical, step-by-step advice suited to the business's IT_team_availability.\n"
+        "5. Never reveal or ask for API keys, passwords, tokens, or secrets.\n\n"
         f"VERIFIED_EVIDENCE:\n{serialized_evidence}"
     )
 
@@ -287,6 +392,32 @@ def _select_provider() -> tuple[str, str, str]:
     )
 
 
+def _groq_error_message(status_code: int) -> str:
+    if status_code in (401, 403):
+        return f"Groq AI authentication failed (HTTP {status_code}). Verify GROQ_API_KEY."
+    if status_code == 429:
+        return "Groq AI rate or token quota limit reached (HTTP 429). Please retry shortly."
+    if status_code == 413:
+        return "AI request context exceeded provider payload limits (HTTP 413)."
+    if status_code == 404:
+        return "Configured Groq model was not found on this account (HTTP 404)."
+    return f"Groq AI provider returned HTTP {status_code}."
+
+
+def _build_groq_payload(
+    *, model: str, messages: list[dict[str, str]]
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": 1800 if model.startswith("openai/gpt-oss") else 1200,
+    }
+    if model.startswith("openai/gpt-oss"):
+        body["reasoning_effort"] = "low"
+    return body
+
+
 def _call_llm_provider(
     *,
     provider: str,
@@ -295,8 +426,12 @@ def _call_llm_provider(
     system_prompt: str,
     history: list[dict[str, Any]],
     user_message: str,
+    compact_system_prompt: str | None = None,
+    metadata_out: dict[str, str] | None = None,
 ) -> str:
     recent_turns = history[-6:]
+    if metadata_out is not None:
+        metadata_out["model"] = model
     try:
         if provider == "gemini":
             contents = []
@@ -324,7 +459,7 @@ def _call_llm_provider(
                 )
             if resp.status_code >= 400:
                 raise AiProviderUnavailableError(
-                    f"Gemini AI provider returned HTTP {resp.status_code}. Please verify GEMINI_API_KEY and model configuration."
+                    f"Gemini AI provider returned HTTP {resp.status_code}. Please verify GEMINI_API_KEY and GEMINI_MODEL."
                 )
             data = resp.json()
             candidates = data.get("candidates") or []
@@ -341,75 +476,135 @@ def _call_llm_provider(
             return text
 
         # Groq OpenAI-compatible chat completions endpoint
-        messages = [{"role": "system", "content": system_prompt}]
-        for turn in recent_turns:
-            messages.append(
-                {
-                    "role": turn.get("role", "user"),
-                    "content": str(turn.get("content", "")),
-                }
-            )
-        messages.append({"role": "user", "content": user_message})
+        def _compose_messages(sys_text: str) -> list[dict[str, str]]:
+            msgs: list[dict[str, str]] = [{"role": "system", "content": sys_text}]
+            for turn in recent_turns:
+                role_val = str(turn.get("role", "user"))
+                content_val = str(turn.get("content", ""))
+                if role_val == "assistant" and len(content_val) > 500:
+                    content_val = content_val[:500] + "..."
+                msgs.append({"role": role_val, "content": content_val})
+            msgs.append({"role": "user", "content": user_message})
+            return msgs
+
+        def _extract_text(response_obj: httpx.Response) -> str:
+            payload = response_obj.json()
+            choices = payload.get("choices") or []
+            if not choices:
+                return ""
+            msg = choices[0].get("message") or {}
+            return str(msg.get("content") or "").strip()
+
+        active_sys_prompt = system_prompt
+        active_model = model
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
 
         with httpx.Client(timeout=30.0) as client:
-            headers = {
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            }
-            payload_body = {
-                "model": model,
-                "messages": messages,
-                "temperature": 0.2,
-                "max_tokens": 1400,
-            }
             resp = client.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers=headers,
-                json=payload_body,
+                json=_build_groq_payload(
+                    model=active_model,
+                    messages=_compose_messages(active_sys_prompt),
+                ),
             )
-            if resp.status_code == 404:
-                models_resp = client.get(
-                    "https://api.groq.com/openai/v1/models",
-                    headers={"Authorization": f"Bearer {api_key}"},
+
+            # Retry once with compact evidence context if upstream flags payload size
+            if (
+                compact_system_prompt
+                and (
+                    resp.status_code == 413
+                    or (
+                        resp.status_code == 400
+                        and any(
+                            tok in resp.text.lower()
+                            for tok in ("context_length", "too large", "maximum context", "token")
+                        )
+                    )
                 )
-                if models_resp.status_code == 200:
-                    available = {
-                        m.get("id")
-                        for m in models_resp.json().get("data", [])
-                        if isinstance(m, dict) and m.get("id")
-                    }
-                    preferred = (
-                        "openai/gpt-oss-120b",
-                        "llama-3.3-70b-versatile",
-                        "qwen/qwen3.8-27b",
-                        "openai/gpt-oss-20b",
+            ):
+                active_sys_prompt = compact_system_prompt
+                resp = client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers=headers,
+                    json=_build_groq_payload(
+                        model=active_model,
+                        messages=_compose_messages(active_sys_prompt),
+                    ),
+                )
+
+            text = _extract_text(resp) if resp.status_code < 400 else ""
+
+            # Recover from unavailable model (404), rate limit (429), or empty content
+            if resp.status_code in (404, 429) or (resp.status_code < 400 and not text):
+                if resp.status_code == 429:
+                    raw_retry = resp.headers.get("retry-after")
+                    try:
+                        delay = min(max(float(raw_retry), 0.5), 3.0) if raw_retry else 1.5
+                    except ValueError:
+                        delay = 1.5
+                    time.sleep(delay)
+                    retry_same = client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers=headers,
+                        json=_build_groq_payload(
+                            model=active_model,
+                            messages=_compose_messages(active_sys_prompt),
+                        ),
                     )
-                    fallback_model = next(
-                        (cand for cand in preferred if cand in available), None
+                    if retry_same.status_code < 400:
+                        same_text = _extract_text(retry_same)
+                        if same_text:
+                            return same_text
+                    resp = retry_same
+
+                if resp.status_code in (404, 429) or (resp.status_code < 400 and not text):
+                    models_resp = client.get(
+                        "https://api.groq.com/openai/v1/models",
+                        headers={"Authorization": f"Bearer {api_key}"},
                     )
-                    if fallback_model and fallback_model != model:
-                        payload_body["model"] = fallback_model
-                        resp = client.post(
+                    available = (
+                        {
+                            m.get("id")
+                            for m in models_resp.json().get("data", [])
+                            if isinstance(m, dict) and m.get("id")
+                        }
+                        if models_resp.status_code == 200
+                        else set()
+                    )
+                    candidates = [
+                        cand
+                        for cand in GROQ_FALLBACK_MODELS
+                        if cand != active_model and (not available or cand in available)
+                    ]
+                    for fallback_model in candidates[:2]:
+                        retry_resp = client.post(
                             "https://api.groq.com/openai/v1/chat/completions",
                             headers=headers,
-                            json=payload_body,
+                            json=_build_groq_payload(
+                                model=fallback_model,
+                                messages=_compose_messages(active_sys_prompt),
+                            ),
                         )
-        if resp.status_code >= 400:
-            raise AiProviderUnavailableError(
-                f"Groq AI provider returned HTTP {resp.status_code}. Please verify GROQ_API_KEY and model configuration."
-            )
-        data = resp.json()
-        choices = data.get("choices") or []
-        text = (
-            choices[0].get("message", {}).get("content", "").strip()
-            if choices
-            else ""
-        )
-        if not text:
-            raise AiProviderUnavailableError(
-                "Groq AI provider returned an empty response."
-            )
-        return text
+                        if retry_resp.status_code < 400:
+                            retry_text = _extract_text(retry_resp)
+                            if retry_text:
+                                active_model = fallback_model
+                                if metadata_out is not None:
+                                    metadata_out["model"] = active_model
+                                return retry_text
+                        resp = retry_resp
+
+            if resp.status_code >= 400:
+                raise AiProviderUnavailableError(_groq_error_message(resp.status_code))
+            if not text:
+                raise AiProviderUnavailableError(
+                    "Groq AI provider returned an empty response."
+                )
+            return text
     except AiProviderUnavailableError:
         raise
     except httpx.HTTPError as exc:
@@ -431,6 +626,8 @@ def _build_deterministic_fallback_reply(
     scans = evidence_payload.get("recent_scans") or []
     tasks = evidence_payload.get("remediation_tasks") or []
     posture = evidence_payload.get("latest_posture_snapshot")
+    maturity = evidence_payload.get("security_maturity")
+    counts = evidence_payload.get("evidence_counts") or {}
 
     sev_rank = {"Critical": 5, "High": 4, "Medium": 3, "Low": 2, "Informational": 1}
     open_findings = [
@@ -445,56 +642,84 @@ def _build_deterministic_fallback_reply(
         f"[Offline Evidence-Grounded Fallback Mode for {biz_name}]"
     ]
 
-    if "shadow" in q or "forgotten" in q or "asset" in q:
+    if "shadow" in q or "forgotten" in q or "unmanaged" in q or "subdomain" in q:
         if not shadows:
             lines.append(
-                f"Currently there are 0 unmanaged shadow assets recorded for {biz_name} "
-                f"and {len(assets)} approved asset(s) in inventory."
+                f"Verified Database Records: 0 unmanaged shadow assets and {counts.get('approved_assets_total', len(assets))} approved asset(s) are recorded for {biz_name}."
             )
         else:
             lines.append(
-                f"{len(shadows)} unmanaged shadow asset(s) were discovered outside your approved inventory:"
+                f"Verified Database Records: {counts.get('shadow_assets_total', len(shadows))} unmanaged shadow asset(s) discovered outside approved inventory:"
             )
             for s in shadows[:5]:
-                svcs = ", ".join(
-                    str(sv.get("port")) for sv in (s.get("exposed_services") or []) if isinstance(sv, dict) and sv.get("port")
-                )
+                ports = ", ".join(str(p) for p in (s.get("exposed_ports") or []))
                 lines.append(
-                    f"- {s.get('hostname')} (status: {s.get('review_status')})"
-                    + (f" — exposed ports: {svcs}" if svcs else "")
+                    f"- {s.get('hostname')} (classification: {s.get('classification') or 'Shadow'}, status: {s.get('review_status')})"
+                    + (f" — exposed ports: {ports}" if ports else "")
                 )
             lines.append(
-                "Recommended action: Review each host under Shadow Asset Detection to approve legitimate systems or decommission forgotten ones."
+                "General Guidance: Review each discovered host under Shadow Assets to approve owned services or decommission forgotten DNS records."
             )
         return "\n".join(lines)
 
-    if "email" in q or "spf" in q or "dmarc" in q:
+    if "email" in q or "spf" in q or "dmarc" in q or "dkim" in q or "phishing" in q:
         email_findings = [
             f for f in open_findings
-            if any(k in (f.get("title") or "").lower() for k in ("spf", "dmarc", "email", "mail", "smtp"))
+            if any(k in (f.get("title") or "").lower() for k in ("spf", "dmarc", "dkim", "email", "mail", "smtp"))
         ]
         if email_findings:
-            lines.append("Observed email security findings in your records:")
+            lines.append("Verified Database Records (Email Security Findings):")
             for f in email_findings[:4]:
                 lines.append(
-                    f"- [{f.get('severity')}] {f.get('title')}: {f.get('remediation_recommendation') or 'Add SPF and DMARC DNS TXT records.'}"
+                    f"- [{f.get('severity')}] {f.get('title')}: {f.get('remediation') or 'Publish strict SPF and DMARC DNS TXT records.'}"
                 )
         else:
             lines.append(
-                f"No email-specific findings are currently logged for {biz_name}. "
-                "To strengthen email anti-spoofing, ensure your verified domain publishes both an SPF (`v=spf1`) and DMARC (`v=DMARC1`) DNS TXT record, then run Shadow/DNS Deep Analysis."
+                f"Verified Database Records: No email-specific findings are currently logged for {biz_name}."
+            )
+        lines.append(
+            "General Security Guidance: Publish SPF (`v=spf1`), DKIM signing keys, and DMARC (`v=DMARC1; p=quarantine` or `reject`) DNS TXT records so attackers cannot spoof your domain in phishing emails."
+        )
+        return "\n".join(lines)
+
+    if "posture" in q or "score" in q or "maturity" in q or "grade" in q:
+        if posture:
+            lines.append(
+                f"Verified Database Records: Latest Security Posture Score is {posture.get('score')}/100 (Grade {posture.get('grade')}), with {counts.get('open_findings_total', len(open_findings))} open finding(s)."
+            )
+        else:
+            lines.append(
+                f"Verified Database Records: No Security Posture snapshot is stored for {biz_name} yet."
+            )
+        if maturity:
+            lines.append(
+                f"Self-Reported Maturity Questionnaire: Level {maturity.get('maturity_level')} ({maturity.get('overall_score')}/100) — separate from verified scan findings."
             )
         return "\n".join(lines)
 
-    if "scan" in q or "compare" in q or "previous" in q:
+    if "ssl" in q or "tls" in q or "certificate" in q or "https" in q or "header" in q:
+        tls_findings = [
+            f for f in open_findings
+            if any(k in (f.get("title") or "").lower() for k in ("ssl", "tls", "cert", "https", "header", "hsts", "csp"))
+        ]
+        if tls_findings:
+            lines.append("Verified Database Records (Web & TLS Findings):")
+            for f in tls_findings[:5]:
+                lines.append(f"- [{f.get('severity')}] {f.get('title')} ({f.get('asset_name') or 'domain'}): {f.get('remediation')}")
+        else:
+            lines.append(f"Verified Database Records: No TLS or HTTP security header findings are logged for {biz_name}.")
+        lines.append("General Security Guidance: Enforce HTTPS with valid auto-renewed certificates and add HSTS, CSP, X-Frame-Options, and X-Content-Type-Options headers.")
+        return "\n".join(lines)
+
+    if "scan" in q or "compare" in q or "previous" in q or "history" in q:
         if not scans:
             lines.append(
-                f"No scans have been recorded for {biz_name} yet. Verify a domain and start a passive discovery or assessment scan."
+                f"Verified Database Records: No scans have been recorded for {biz_name} yet. Verify a domain and launch discovery or assessment scans."
             )
         else:
             latest = scans[0]
             lines.append(
-                f"Latest scan: {latest.get('scan_type')} on {latest.get('target')} (status: {latest.get('status')})."
+                f"Verified Database Records: Latest scan is {latest.get('scan_type')} on {latest.get('target')} (status: {latest.get('status')})."
             )
             if len(scans) > 1:
                 prev = scans[1]
@@ -502,54 +727,70 @@ def _build_deterministic_fallback_reply(
                     f"Prior scan: {prev.get('scan_type')} on {prev.get('target')} (status: {prev.get('status')})."
                 )
             lines.append(
-                f"Total open findings currently in scope: {len(open_findings)}; unmanaged shadow assets: {len(shadows)}."
+                f"Open findings: {counts.get('open_findings_total', len(open_findings))}; unmanaged shadow assets: {counts.get('shadow_assets_total', len(shadows))}."
             )
         return "\n".join(lines)
 
     if "difference" in q or ("critical" in q and "medium" in q and "low" in q):
         lines.append(
-            "Severity levels indicate urgency and potential business impact:\n"
-            "- Critical: Direct exposure or severe flaw that attackers can exploit immediately (fix within days).\n"
-            "- High: Significant weakness on an important external service requiring urgent remediation.\n"
-            "- Medium: Security hardening gap (e.g., missing headers or expiring TLS) to resolve in the 30-day plan.\n"
-            "- Low / Informational: Minor defense-in-depth observations to monitor."
+            "General Security Guidance — Severity Levels:\n"
+            "- Critical: Direct exposure or severe flaw exploitable immediately (fix first).\n"
+            "- High: Significant weakness on an important external service requiring urgent fix.\n"
+            "- Medium: Hardening gap (e.g., missing headers or expiring TLS) for the 30-day plan.\n"
+            "- Low / Informational: Minor observations to monitor."
+        )
+        return "\n".join(lines)
+
+    if any(
+        term in q
+        for term in ("what is ", "explain ", "meaning of ", "define ", "how does ")
+    ) and not any(
+        proj in q
+        for proj in ("my ", "our ", "finding", "scan", "business", "website", "domain", "fix first")
+    ):
+        lines.append(
+            f"Verified Database Records: {biz_name} currently has {counts.get('open_findings_total', len(open_findings))} open finding(s) and {counts.get('shadow_assets_total', len(shadows))} shadow asset(s)."
+        )
+        lines.append(
+            "General Security Guidance: Live LLM service is temporarily unavailable for free-form conceptual explanations. "
+            "Check your configured GROQ_API_KEY or GEMINI_API_KEY and retry so the assistant can explain general cybersecurity topics interactively."
         )
         return "\n".join(lines)
 
     if not open_findings:
         lines.append(
-            f"No open security findings are recorded for {biz_name} right now "
-            f"({len(assets)} approved asset(s), {len(shadows)} shadow asset(s)"
+            f"Verified Database Records: No open security findings are recorded for {biz_name} right now "
+            f"({counts.get('approved_assets_total', len(assets))} approved asset(s), {counts.get('shadow_assets_total', len(shadows))} shadow asset(s)"
             + (f", posture score {posture['score']}/100" if posture else "")
             + ")."
         )
         if shadows:
             lines.append(
-                "Next priority: Review the unmanaged shadow assets listed in Shadow Asset Detection."
+                "Next priority: Review unmanaged shadow assets listed under Shadow Assets."
             )
         return "\n".join(lines)
 
     top = open_findings[:5]
     lines.append(
-        f"{biz_name} currently has {len(open_findings)} open finding(s) and {len(shadows)} shadow asset(s)"
+        f"Verified Database Records for {biz_name}: {counts.get('open_findings_total', len(open_findings))} open finding(s) and {counts.get('shadow_assets_total', len(shadows))} shadow asset(s)"
         + (f" (Posture Score: {posture['score']}/100, Grade {posture['grade']})" if posture else "")
         + "."
     )
-    lines.append("Top prioritized issues based on stored evidence:")
+    lines.append("Top prioritized issues from stored evidence:")
     for idx, f in enumerate(top, start=1):
-        rec = f.get("remediation_recommendation") or "Review exposure and restrict/patch affected service."
+        rec = f.get("remediation") or "Review exposure and restrict/patch affected service."
         cve_str = f" [{f['cve_id']}]" if f.get("cve_id") else ""
         lines.append(
-            f"{idx}. [{f.get('severity')}]{cve_str} {f.get('title')} (Service: {f.get('affected_service') or 'N/A'}) — Fix: {rec}"
+            f"{idx}. [{f.get('severity')}]{cve_str} {f.get('title')} (Asset: {f.get('asset_name') or f.get('affected_service') or 'N/A'}) — Fix: {rec}"
         )
 
     if "ignore" in q:
         lines.append(
-            "If left unresolved, Critical/High exposures can lead to service disruption, customer trust warnings, or unauthorized access to exposed services."
+            "General Security Guidance: Leaving Critical/High exposures unresolved increases risk of service downtime, customer warning prompts, or unauthorized access."
         )
     elif "seven" in q or "7" in q or "first" in q or "checklist" in q:
         lines.append(
-            f"7-Day Action Focus: Start with item #1 ('{top[0].get('title')}'), then track closure in Remediation Center ({len(tasks)} task(s) currently tracked)."
+            f"7-Day Action Focus: Start with item #1 ('{top[0].get('title')}'), then verify closure in Remediation Tracking ({len(tasks)} task(s) tracked)."
         )
     return "\n".join(lines)
 
@@ -584,23 +825,44 @@ def chat_with_assistant(
     )
     system_prompt = _build_system_prompt(evidence_payload)
 
+    compact_system_prompt = _build_system_prompt(
+        _compact_evidence_payload(evidence_payload)
+    )
+
     fallback_used = False
+    fallback_reason: str | None = None
+    call_meta: dict[str, str] = {}
     try:
         provider, api_key, model = _select_provider()
-        reply_text = _call_llm_provider(
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            system_prompt=system_prompt,
-            history=history,
-            user_message=payload.message.strip(),
-        )
-    except AiProviderUnavailableError:
+        try:
+            reply_text = _call_llm_provider(
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                system_prompt=system_prompt,
+                history=history,
+                user_message=payload.message.strip(),
+                compact_system_prompt=compact_system_prompt,
+                metadata_out=call_meta,
+            )
+        except TypeError:
+            # Backward-compatible invocation for tests monkeypatching _call_llm_provider
+            reply_text = _call_llm_provider(
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                system_prompt=system_prompt,
+                history=history,
+                user_message=payload.message.strip(),
+            )
+        model = call_meta.get("model") or model
+    except AiProviderUnavailableError as exc:
         if not payload.allow_fallback:
             raise
         provider = "offline_fallback"
         model = "deterministic-evidence-grounded"
         fallback_used = True
+        fallback_reason = exc.detail
         reply_text = _build_deterministic_fallback_reply(
             payload.message.strip(), evidence_payload
         )
@@ -639,6 +901,8 @@ def chat_with_assistant(
                 "$set": {
                     "provider": provider,
                     "model": model,
+                    "fallback_used": fallback_used,
+                    "fallback_reason": fallback_reason,
                     "updated_at": now,
                 },
             },
@@ -653,6 +917,8 @@ def chat_with_assistant(
                 "title": raw_title or "Security Assistance Session",
                 "provider": provider,
                 "model": model,
+                "fallback_used": fallback_used,
+                "fallback_reason": fallback_reason,
                 "messages": [user_turn, assistant_turn],
                 "created_at": now,
                 "updated_at": now,
@@ -684,6 +950,7 @@ def chat_with_assistant(
         "cited_asset_names": cited_assets,
         "evidence_summary": summary,
         "fallback_used": fallback_used,
+        "fallback_reason": fallback_reason,
         "created_at": now,
     }
 
@@ -715,6 +982,8 @@ def list_conversations(
                 "title": doc.get("title", "Security Session"),
                 "provider": doc.get("provider", ""),
                 "model": doc.get("model", ""),
+                "fallback_used": bool(doc.get("fallback_used", False)),
+                "fallback_reason": doc.get("fallback_reason"),
                 "message_count": len(msgs),
                 "created_at": doc["created_at"],
                 "updated_at": doc["updated_at"],
@@ -742,6 +1011,8 @@ def get_conversation_detail(
         "title": doc.get("title", "Security Session"),
         "provider": doc.get("provider", ""),
         "model": doc.get("model", ""),
+        "fallback_used": bool(doc.get("fallback_used", False)),
+        "fallback_reason": doc.get("fallback_reason"),
         "message_count": len(msgs),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],

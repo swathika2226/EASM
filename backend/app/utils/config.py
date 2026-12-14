@@ -43,8 +43,8 @@ class Settings:
             else ""
         )
         self.groq_model: str = (
-            os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
-            or "openai/gpt-oss-120b"
+            os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
+            or "qwen/qwen3.8-27b"
         )
         self.ai_rate_limit_per_minute: int = max(
             1, int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "20"))

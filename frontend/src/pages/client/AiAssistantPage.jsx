@@ -64,7 +64,12 @@ export default function AiAssistantPage() {
       const detail = await intelligenceService.getAiConversation(convId);
       setActiveConvId(detail.id);
       setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      setProviderMeta({ provider: detail.provider, model: detail.model });
+      setProviderMeta({
+        provider: detail.provider,
+        model: detail.model,
+        fallback_used: Boolean(detail.fallback_used || detail.provider === 'offline_fallback'),
+        fallback_reason: detail.fallback_reason || null,
+      });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -79,6 +84,7 @@ export default function AiAssistantPage() {
       if (activeConvId === convId) {
         setActiveConvId(null);
         setMessages([]);
+        setProviderMeta(null);
       }
       await loadConversations();
     } catch (err) {
@@ -101,8 +107,14 @@ export default function AiAssistantPage() {
         conversation_id: activeConvId || undefined,
         allow_fallback: allowFallback,
       });
+      const isFallback = Boolean(res.fallback_used || res.provider === 'offline_fallback');
       setActiveConvId(res.conversation_id);
-      setProviderMeta({ provider: res.provider, model: res.model });
+      setProviderMeta({
+        provider: res.provider,
+        model: res.model,
+        fallback_used: isFallback,
+        fallback_reason: res.fallback_reason || null,
+      });
       setMessages((prev) => [
         ...prev,
         { role: 'user', content: text, timestamp: res.created_at },
@@ -110,6 +122,9 @@ export default function AiAssistantPage() {
           role: 'assistant',
           content: res.reply,
           timestamp: res.created_at,
+          provider: res.provider,
+          model: res.model,
+          fallback_used: isFallback,
           cited_finding_ids: res.cited_finding_ids,
           cited_asset_names: res.cited_asset_names,
         },
@@ -151,6 +166,7 @@ export default function AiAssistantPage() {
             onClick={() => {
               setActiveConvId(null);
               setMessages([]);
+              setProviderMeta(null);
             }}
           >
             New
@@ -204,8 +220,13 @@ export default function AiAssistantPage() {
                 Evidence-Based AI Security Assistant
               </StatusBadge>
               {providerMeta?.provider && (
-                <StatusBadge variant="info" size="sm">
-                  {providerMeta.provider} / {providerMeta.model}
+                <StatusBadge
+                  variant={providerMeta.fallback_used || providerMeta.provider === 'offline_fallback' ? 'medium' : 'low'}
+                  size="sm"
+                >
+                  {providerMeta.fallback_used || providerMeta.provider === 'offline_fallback'
+                    ? `Offline Fallback (${providerMeta.model})`
+                    : `Live LLM: ${providerMeta.provider} / ${providerMeta.model}`}
                 </StatusBadge>
               )}
             </div>
@@ -216,12 +237,20 @@ export default function AiAssistantPage() {
                   checked={allowFallback}
                   onChange={(e) => setAllowFallback(e.target.checked)}
                 />
-                Offline evidence fallback if LLM unavailable
+                Allow offline fallback when LLM is unavailable
               </label>
-              <span>Grounded strictly in your verified business MongoDB records</span>
+              <span>Supports open-ended security questions + live business DB evidence</span>
             </div>
           </div>
         </Card>
+
+        {providerMeta?.fallback_used && providerMeta?.fallback_reason && (
+          <AuthAlert
+            type="info"
+            title="Using Offline Evidence-Grounded Fallback Mode"
+            message={`${providerMeta.fallback_reason} Verified database findings remain available below; configure or check GROQ_API_KEY / GEMINI_API_KEY for full live LLM responses.`}
+          />
+        )}
 
         {feedback && (
           <AuthAlert type={feedback.type} message={feedback.message} />
@@ -232,8 +261,7 @@ export default function AiAssistantPage() {
             {messages.length === 0 ? (
               <div className="space-y-3 py-4">
                 <p className="text-sm text-slate-300">
-                  Ask about discovered shadow assets, findings, CVEs, or fix
-                  steps for {businessProfile?.businessName}:
+                  Type any open-ended cybersecurity question below—about {businessProfile?.businessName}&apos;s assets, findings, and fixes or general security concepts—or pick a quick starter:
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {STARTER_PROMPTS.map((sample) => (
@@ -260,8 +288,18 @@ export default function AiAssistantPage() {
                         : 'border-slate-800 bg-[#111827] text-slate-200'
                     }`}
                   >
-                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      {m.role === 'user' ? 'You' : 'SentinelScope AI'}
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      <span>{m.role === 'user' ? 'You' : 'SentinelScope AI'}</span>
+                      {m.role === 'assistant' && m.provider && (
+                        <StatusBadge
+                          variant={m.fallback_used || m.provider === 'offline_fallback' ? 'medium' : 'low'}
+                          size="sm"
+                        >
+                          {m.fallback_used || m.provider === 'offline_fallback'
+                            ? 'Offline Fallback'
+                            : `${m.provider} · ${m.model}`}
+                        </StatusBadge>
+                      )}
                     </div>
                     <div className="whitespace-pre-wrap">{m.content}</div>
                     {m.cited_asset_names?.length > 0 && (
@@ -294,7 +332,7 @@ export default function AiAssistantPage() {
                 label="Ask a security question"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ask about your findings, shadow assets, business impact, or step-by-step fixes..."
+                placeholder="Type any question (e.g. 'What is XSS?', 'Which finding on my domain is riskiest?', or follow-ups like 'How do I verify that fix?')..."
                 rows={3}
               />
               <div className="flex justify-end">

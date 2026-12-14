@@ -35,6 +35,7 @@ class AiChatResponse(BaseModel):
     cited_asset_names: list[str] = Field(default_factory=list)
     evidence_summary: dict[str, int]
     fallback_used: bool = False
+    fallback_reason: str | None = None
     created_at: datetime
 
 
@@ -48,6 +49,8 @@ class AiConversationSummary(BaseModel):
     title: str
     provider: str
     model: str
+    fallback_used: bool = False
+    fallback_reason: str | None = None
     message_count: int
     created_at: datetime
     updated_at: datetime
